@@ -1,0 +1,6 @@
+{
+  "name": "VerHist — Історія України НМТ",
+  "description": "Сучасний адаптивний PWA-тренажер для підготовки до НМТ з історії України: усі 32 теми, 6 оглядів, тести з поясненнями, пробний НМТ, асоціації дат і ШІ-помічник.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

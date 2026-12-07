@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#101b2d"/>
+  <rect x="28" y="28" width="456" height="456" rx="92" fill="none" stroke="#d6ad62" stroke-width="10" stroke-opacity="0.7"/>
+  <text x="256" y="295" text-anchor="middle" font-family="Georgia, serif" font-weight="bold" font-size="195" fill="#fffdf8">V<tspan fill="#d6ad62">H</tspan></text>
+  <text x="256" y="385" text-anchor="middle" font-family="sans-serif" font-weight="bold" font-size="36" letter-spacing="8" fill="#d6ad62">VERHIST</text>
+</svg>

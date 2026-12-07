@@ -1,0 +1,505 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  BookOpen,
+  CheckCircle2,
+  ExternalLink,
+  Search,
+  Send,
+} from 'lucide-react';
+import { ALL_LESSONS } from '../data/lessons';
+import { ERAS } from '../data/eras';
+import { MNEMONICS } from '../data/mnemonics';
+import { PWAInstallButton } from './PWAInstallButton';
+import type { AiChatContext, UserProfileState } from '../types';
+
+interface CurriculumViewProps {
+  profile: UserProfileState;
+  onOpenLesson: (lessonId: string) => void;
+  onQuickAskAi: (prompt: string, context?: AiChatContext) => void;
+  onOpenSimulator: () => void;
+}
+
+const VIDEO_COLLECTIONS: Array<{ title: string; era: string; query: string }> = [
+  {
+    title: 'Русь-Україна',
+    era: 'IX–XIII століття',
+    query: 'Історія України Київська Русь князі',
+  },
+  {
+    title: 'Козацька доба',
+    era: 'XVI–XVIII століття',
+    query: 'Гетьманщина козацька держава історія України',
+  },
+  {
+    title: 'Українська революція',
+    era: '1917–1921 роки',
+    query: 'Українська революція 1917 1921 УНР ЗУНР',
+  },
+  {
+    title: 'Голодомор 1932–1933 рр.',
+    era: 'Міжвоєнний період',
+    query: 'Голодомор 1932 1933 історія України',
+  },
+  {
+    title: 'Друга світова війна',
+    era: '1939–1945 роки',
+    query: 'Україна Друга світова війна 1939 1945',
+  },
+  {
+    title: 'Незалежність України',
+    era: '1991 – сьогодення',
+    query: 'Відновлення незалежності України 1991',
+  },
+];
+
+export const CurriculumView: React.FC<CurriculumViewProps> = ({
+  profile,
+  onOpenLesson,
+  onQuickAskAi,
+  onOpenSimulator,
+}) => {
+  const [kindFilter, setKindFilter] = useState<'all' | 'topic' | 'overview'>('all');
+  const [eraFilter, setEraFilter] = useState<number | 'all'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [quickAiInput, setQuickAiInput] = useState('');
+
+  const filteredLessons = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return ALL_LESSONS.filter((lesson) => {
+      if (kindFilter !== 'all' && lesson.kind !== kindFilter) return false;
+      if (eraFilter !== 'all' && lesson.eraId !== eraFilter) return false;
+      if (!q) return true;
+      return (
+        lesson.title.toLowerCase().includes(q) ||
+        lesson.summaryLead.toLowerCase().includes(q) ||
+        lesson.dates.some(
+          (d) => d.date.toLowerCase().includes(q) || d.event.toLowerCase().includes(q),
+        ) ||
+        lesson.figures.some((f) => f.name.toLowerCase().includes(q)) ||
+        lesson.terms.some((t) => t.term.toLowerCase().includes(q))
+      );
+    });
+  }, [kindFilter, eraFilter, searchQuery]);
+
+  const completedCount = profile.completedLessons.length;
+  const totalCompletionPct = Math.round((completedCount / ALL_LESSONS.length) * 100);
+  const nextDailyLesson =
+    ALL_LESSONS.find((l) => !profile.completedLessons.includes(l.id)) ?? ALL_LESSONS[0];
+  const nextDailyEra = ERAS.find((e) => e.id === nextDailyLesson.eraId);
+
+  const lastAttempt = profile.attempts[0];
+  const lastScoreDisplay = lastAttempt
+    ? `${Math.round((lastAttempt.score / lastAttempt.total) * 100)}%`
+    : '—';
+
+  const handleQuickAiSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickAiInput.trim()) return;
+    onQuickAskAi(quickAiInput.trim(), { mode: 'question' });
+    setQuickAiInput('');
+  };
+
+  return (
+    <div className="space-y-8">
+      {/* Aristocratic Hero + Author Profile Card */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        {/* Left Navy Hero */}
+        <div className="lg:col-span-7 vh-hero-gradient text-white rounded-[24px] p-6 sm:p-8 relative overflow-hidden flex flex-col justify-between gap-6 vh-shadow">
+          <span
+            aria-hidden="true"
+            className="pointer-events-none select-none absolute -top-14 right-5 text-[180px] sm:text-[220px] leading-none text-white/[0.04]"
+          >
+            ✦
+          </span>
+
+          <div className="relative z-10 space-y-3">
+            <p className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-[#d6ad62]">
+              Історія починається сьогодні
+            </p>
+            <h1 className="font-display text-3xl sm:text-[42px] font-bold leading-[1.12] text-white">
+              Готуйся до НМТ.<br />Вивчай історію України.
+            </h1>
+            <p className="text-sm sm:text-[15px] text-[#d3dbe6] max-w-xl leading-relaxed">
+              Усі 32 теми програми та 6 історичних оглядів, по 24 тести з поясненнями, асоціації дат і ШІ-наставник. 10–15 хвилин щодня — і ти впевнено орієнтуєшся в історії України.
+            </p>
+          </div>
+
+          <div className="relative z-10 space-y-4">
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => onOpenLesson(nextDailyLesson.id)}
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#d6ad62] text-[#1b2638] text-sm font-bold hover:brightness-105 transition-all min-h-[44px] whitespace-nowrap shrink-0 shadow-[0_4px_14px_rgba(0,0,0,0.2)]"
+              >
+                <span>Почати урок дня →</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenSimulator}
+                className="inline-flex items-center gap-2 px-4 py-3 rounded-xl border border-white/25 bg-white/10 text-white text-sm font-semibold hover:bg-white/15 transition-colors min-h-[44px] whitespace-nowrap shrink-0"
+              >
+                <span>Діагностика й Пробний НМТ</span>
+              </button>
+            </div>
+
+            {/* Quick Ask AI input inside aristocratic hero */}
+            <form
+              onSubmit={handleQuickAiSubmit}
+              className="rounded-2xl border border-white/15 bg-white/[0.08] p-3 sm:p-3.5 space-y-2"
+            >
+              <label
+                htmlFor="quick-ai-input"
+                className="block text-xs font-semibold text-[#e4c783]"
+              >
+                Швидке запитання до ШІ-репетитора
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  id="quick-ai-input"
+                  type="text"
+                  value={quickAiInput}
+                  onChange={(e) => setQuickAiInput(e.target.value)}
+                  placeholder="Напр.: Дай асоціацію до 1569 року..."
+                  className="flex-1 min-w-0 h-11 px-3.5 rounded-xl border border-white/20 bg-[#101b2d]/70 text-sm text-white placeholder:text-[#b4bfd0] focus:outline-none focus:ring-2 focus:ring-[#d6ad62]"
+                />
+                <button
+                  type="submit"
+                  aria-label="Надіслати запитання ШІ"
+                  className="h-11 px-4 rounded-xl bg-[#d6ad62] text-[#101b2d] text-sm font-bold hover:brightness-105 transition-all inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  <Send className="w-4 h-4" />
+                  <span className="hidden sm:inline">Запитати</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        {/* Right Ivory Profile Card with Author Portrait */}
+        <div className="lg:col-span-5 rounded-[24px] border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] p-5 sm:p-6 flex flex-col justify-between gap-5 vh-shadow">
+          <div className="flex items-start sm:items-center gap-4">
+            <img
+              src="/author-portrait.jpg"
+              alt="Авторка курсу VerHist"
+              className="w-[100px] h-[130px] sm:w-[122px] sm:h-[156px] object-cover object-[center_35%] rounded-2xl border-[3px] border-white dark:border-[#2a3b58] shadow-[0_5px_18px_rgba(0,0,0,0.14)] shrink-0"
+            />
+            <div className="min-w-0 space-y-2">
+              <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#82632c] dark:text-[#d6ad62] block">
+                Твій історичний простір
+              </span>
+              <h2 className="font-display text-xl sm:text-[22px] font-bold text-[#101b2d] dark:text-[#fffdf8] leading-snug">
+                Вітаю у VerHist!
+              </h2>
+              <p className="text-[13px] text-[#718096] dark:text-[#b4bfd0] leading-relaxed">
+                Навчайся у власному темпі, відстежуй результати та знаходь теми, які варто повторити.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-[#e9e1d3] dark:border-[#2a3b58]">
+            <button
+              type="button"
+              onClick={onOpenSimulator}
+              className="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-[#f1eadc] dark:bg-[#1e2f4a] text-[#101b2d] dark:text-[#efe7d8] text-sm font-semibold hover:brightness-95 transition-all min-h-[44px] whitespace-nowrap shrink-0"
+            >
+              Перевірити знання
+            </button>
+            <PWAInstallButton />
+          </div>
+        </div>
+      </section>
+
+      {/* 4 Aristocratic Stat Cards */}
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div className="rounded-[18px] border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] p-4 sm:p-[18px] vh-shadow">
+          <span className="text-[13px] text-[#718096] dark:text-[#b4bfd0]">Завершені уроки</span>
+          <strong className="block font-display text-[26px] sm:text-[28px] font-bold text-[#101b2d] dark:text-[#fffdf8] my-1 tabular-nums">
+            {completedCount}/{ALL_LESSONS.length}
+          </strong>
+          <span className="text-xs text-[#718096] dark:text-[#b4bfd0]">32 теми та 6 оглядів</span>
+        </div>
+
+        <div className="rounded-[18px] border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] p-4 sm:p-[18px] vh-shadow">
+          <span className="text-[13px] text-[#718096] dark:text-[#b4bfd0]">Пройдено тестів</span>
+          <strong className="block font-display text-[26px] sm:text-[28px] font-bold text-[#101b2d] dark:text-[#fffdf8] my-1 tabular-nums">
+            {profile.attempts.length}
+          </strong>
+          <span className="text-xs text-[#718096] dark:text-[#b4bfd0]">завершених спроб</span>
+        </div>
+
+        <div className="rounded-[18px] border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] p-4 sm:p-[18px] vh-shadow">
+          <span className="text-[13px] text-[#718096] dark:text-[#b4bfd0]">Засвоєно дат</span>
+          <strong className="block font-display text-[26px] sm:text-[28px] font-bold text-[#101b2d] dark:text-[#fffdf8] my-1 tabular-nums">
+            {profile.masteredMnemonics.length}/{MNEMONICS.length}
+          </strong>
+          <span className="text-xs text-[#718096] dark:text-[#b4bfd0]">в розділі асоціацій</span>
+        </div>
+
+        <div className="rounded-[18px] border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] p-4 sm:p-[18px] vh-shadow">
+          <span className="text-[13px] text-[#718096] dark:text-[#b4bfd0]">Останній тест</span>
+          <strong className="block font-display text-[26px] sm:text-[28px] font-bold text-[#82632c] dark:text-[#d6ad62] my-1 tabular-nums">
+            {lastScoreDisplay}
+          </strong>
+          <span className="text-xs text-[#718096] dark:text-[#b4bfd0] tabular-nums">
+            ціль: {profile.goalScore} б.
+          </span>
+        </div>
+      </section>
+
+      {/* Featured "Історія дня" Card */}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <p className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-[#82632c] dark:text-[#d6ad62]">
+              Твій наступний крок
+            </p>
+            <h2 className="font-display text-2xl sm:text-[27px] font-bold text-[#101b2d] dark:text-[#fffdf8]">
+              Історія дня
+            </h2>
+          </div>
+          <span className="text-xs sm:text-sm text-[#718096] dark:text-[#b4bfd0] tabular-nums">
+            Загальний прогрес: {totalCompletionPct}%
+          </span>
+        </div>
+
+        <div className="rounded-[20px] border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] p-5 sm:p-6 vh-shadow space-y-3">
+          <div className="text-xs font-semibold text-[#82632c] dark:text-[#d6ad62]">
+            {nextDailyLesson.kind === 'topic'
+              ? `Тема ${nextDailyLesson.number}`
+              : `Огляд ${nextDailyLesson.number}`}
+            {' · '}
+            {nextDailyEra?.shortTitle}
+            {' · '}
+            <span className="font-mono-num">{nextDailyLesson.timeframe}</span>
+          </div>
+          <h3 className="font-display text-xl sm:text-2xl font-bold text-[#101b2d] dark:text-[#fffdf8]">
+            {nextDailyLesson.title}
+          </h3>
+          <p className="text-sm text-[#526075] dark:text-[#b4bfd0] leading-relaxed max-w-3xl">
+            {nextDailyLesson.summaryLead}
+          </p>
+          <div className="h-[9px] rounded-full bg-[#eee8dc] dark:bg-[#1c2c44] overflow-hidden">
+            <div
+              className="h-full vh-gold-bar transition-all duration-300"
+              style={{ width: `${Math.max(4, totalCompletionPct)}%` }}
+            />
+          </div>
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={() => onOpenLesson(nextDailyLesson.id)}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#101b2d] dark:bg-[#d6ad62] text-white dark:text-[#101b2d] text-sm font-bold hover:brightness-110 transition-all min-h-[44px]"
+            >
+              <span>Читати урок і пройти 24 питання</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Full Library: 32 Topics & 6 Historical Overviews */}
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <p className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-[#82632c] dark:text-[#d6ad62]">
+              Навчальна бібліотека
+            </p>
+            <h2 className="font-display text-2xl sm:text-[27px] font-bold text-[#101b2d] dark:text-[#fffdf8]">
+              Програма НМТ: 32 теми та 6 оглядів
+            </h2>
+          </div>
+          <span className="text-xs sm:text-sm text-[#718096] dark:text-[#b4bfd0]">
+            Конспект · Терміни · Дати · 24 тести
+          </span>
+        </div>
+
+        {/* Filter & Search Toolbar */}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-[#fffdf8] dark:bg-[#131f33] border border-[#e9e1d3] dark:border-[#2a3b58] w-fit max-w-full overflow-x-auto">
+            {[
+              { id: 'all' as const, label: 'Усі (38)' },
+              { id: 'topic' as const, label: '32 теми' },
+              { id: 'overview' as const, label: '6 оглядів' },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setKindFilter(tab.id)}
+                className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 min-h-[40px] ${
+                  kindFilter === tab.id
+                    ? 'bg-[#101b2d] dark:bg-[#d6ad62] text-[#d6ad62] dark:text-[#101b2d]'
+                    : 'text-[#526075] dark:text-[#b4bfd0] hover:text-[#101b2d] dark:hover:text-white'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative w-full md:w-80">
+            <Search className="w-4 h-4 text-[#718096] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Пошук за темою, датою чи діячем..."
+              className="w-full h-11 pl-10 pr-4 rounded-xl border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] text-sm text-[#243044] dark:text-[#efe7d8] placeholder:text-[#718096] focus:outline-none focus:ring-2 focus:ring-[#d6ad62]"
+            />
+          </div>
+        </div>
+
+        {/* Era Filter Strip */}
+        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          <button
+            type="button"
+            onClick={() => setEraFilter('all')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 min-h-[40px] ${
+              eraFilter === 'all'
+                ? 'border-[#b68a42] bg-[#f3ead7] dark:bg-[#1e2f4a] text-[#101b2d] dark:text-[#d6ad62]'
+                : 'border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] text-[#526075] dark:text-[#b4bfd0] hover:border-[#d6ad62]'
+            }`}
+          >
+            Усі періоди
+          </button>
+          {ERAS.map((era) => (
+            <button
+              key={era.id}
+              type="button"
+              onClick={() => setEraFilter(era.id)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 min-h-[40px] ${
+                eraFilter === era.id
+                  ? 'border-[#b68a42] bg-[#f3ead7] dark:bg-[#1e2f4a] text-[#101b2d] dark:text-[#d6ad62]'
+                  : 'border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] text-[#526075] dark:text-[#b4bfd0] hover:border-[#d6ad62]'
+              }`}
+            >
+              {era.shortTitle}
+            </button>
+          ))}
+        </div>
+
+        {/* Lessons Grid */}
+        {filteredLessons.length === 0 ? (
+          <div className="rounded-[18px] border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] p-10 text-center space-y-2 vh-shadow">
+            <p className="text-base font-semibold text-[#101b2d] dark:text-[#fffdf8]">
+              За вашим запитом уроків не знайдено
+            </p>
+            <p className="text-sm text-[#718096] dark:text-[#b4bfd0]">
+              Спробуйте очистити пошук або обрати інший історичний період.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {filteredLessons.map((lesson) => {
+              const isCompleted = profile.completedLessons.includes(lesson.id);
+              const score = profile.lessonScores[lesson.id];
+              const era = ERAS.find((e) => e.id === lesson.eraId);
+              return (
+                <button
+                  key={lesson.id}
+                  type="button"
+                  onClick={() => onOpenLesson(lesson.id)}
+                  className={`group text-left rounded-[18px] border p-5 transition-all flex flex-col justify-between gap-4 vh-shadow ${
+                    lesson.kind === 'overview'
+                      ? 'border-[#d6ad62]/80 bg-[#fbf5e8] dark:bg-[#1b283d] hover:border-[#b68a42]'
+                      : 'border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] hover:border-[#d6ad62]'
+                  }`}
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-xs text-[#82632c] dark:text-[#d6ad62] font-semibold">
+                      <span className="truncate">
+                        {lesson.kind === 'topic'
+                          ? `Тема ${lesson.number}`
+                          : `Історичний огляд ${lesson.number}`}
+                        {' · '}
+                        <span className="font-mono-num">{lesson.timeframe}</span>
+                      </span>
+                      {isCompleted && (
+                        <CheckCircle2
+                          className="w-4 h-4 text-[#477b62] dark:text-[#6fd1a2] shrink-0"
+                          aria-label="Вивчено"
+                        />
+                      )}
+                    </div>
+
+                    <h3 className="font-display text-[19px] font-bold text-[#101b2d] dark:text-[#fffdf8] group-hover:text-[#82632c] dark:group-hover:text-[#d6ad62] transition-colors leading-snug">
+                      {lesson.title}
+                    </h3>
+
+                    <p className="text-[13px] text-[#718096] dark:text-[#b4bfd0] line-clamp-2 leading-relaxed">
+                      {lesson.summaryLead}
+                    </p>
+                  </div>
+
+                  <div className="pt-3 border-t border-[#e9e1d3] dark:border-[#2a3b58] flex items-center justify-between gap-2 text-xs">
+                    <span className="text-[#718096] dark:text-[#b4bfd0] truncate">
+                      {era?.shortTitle}
+                      {score ? (
+                        <span className="text-[#82632c] dark:text-[#d6ad62] font-semibold tabular-nums">
+                          {' '}
+                          · {score.best}/{score.total}
+                        </span>
+                      ) : (
+                        ' · 24 питання'
+                      )}
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-bold text-[#101b2d] dark:text-[#d6ad62] whitespace-nowrap shrink-0">
+                      <BookOpen className="w-3.5 h-3.5" />
+                      <span>Відкрити</span>
+                      <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Video Library section preserved from original VerHist */}
+      <section className="space-y-4 pt-2">
+        <div>
+          <p className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-[#82632c] dark:text-[#d6ad62]">
+            Дивись і навчайся
+          </p>
+          <h2 className="font-display text-2xl sm:text-[27px] font-bold text-[#101b2d] dark:text-[#fffdf8]">
+            Відеотека за епохами
+          </h2>
+          <p className="mt-1 text-sm text-[#718096] dark:text-[#b4bfd0]">
+            Добірки навчальних відео на YouTube за ключовими періодами курсу НМТ.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {VIDEO_COLLECTIONS.map((vid) => (
+            <div
+              key={vid.title}
+              className="rounded-[18px] border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] p-5 flex flex-col justify-between gap-3 vh-shadow"
+            >
+              <div className="space-y-1.5">
+                <span className="text-xs font-semibold text-[#82632c] dark:text-[#d6ad62]">
+                  {vid.era}
+                </span>
+                <h3 className="font-display text-lg font-bold text-[#101b2d] dark:text-[#fffdf8]">
+                  {vid.title}
+                </h3>
+                <p className="text-[13px] text-[#718096] dark:text-[#b4bfd0]">
+                  Відеоогляди, карти та розбір дат за запитом «{vid.query}».
+                </p>
+              </div>
+              <a
+                href={`https://www.youtube.com/results?search_query=${encodeURIComponent(vid.query)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-sm font-bold text-[#8b682c] dark:text-[#d6ad62] hover:underline min-h-[36px] w-fit"
+              >
+                <span>Дивитись добірку на YouTube</span>
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+              </a>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+};
