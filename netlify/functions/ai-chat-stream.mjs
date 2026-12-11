@@ -45,6 +45,11 @@ function buildContents(message, history, context) {
   return [...formattedHistory, { role: 'user', parts: [{ text: userPrompt }] }];
 }
 
+function isInvalidApiKeyError(err) {
+  const msg = String(err?.message || '').toLowerCase();
+  return msg.includes('api_key_invalid') || msg.includes('api key not valid');
+}
+
 export default async function handler(req) {
   if (req.method !== 'POST') {
     return new Response(JSON.stringify({ error: 'Method not allowed' }), {
@@ -71,7 +76,7 @@ export default async function handler(req) {
     });
   }
 
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) {
     return new Response(
       JSON.stringify({ error: 'Gemini бот тимчасово недоступний: не налаштовано GEMINI_API_KEY у Netlify.' }),
@@ -87,6 +92,7 @@ export default async function handler(req) {
   });
 
   const encoder = new TextEncoder();
+  const contents = buildContents(message, history, context);
 
   const streamBody = new ReadableStream({
     async start(controller) {
@@ -94,19 +100,33 @@ export default async function handler(req) {
         controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
       };
 
-      try {
+      const runStreamWithModel = async (modelName) => {
+        let emittedAny = false;
         const stream = await ai.models.generateContentStream({
-          model: 'gemini-4-hydrogen',
-          contents: buildContents(message, history, context),
+          model: modelName,
+          contents,
           config: { systemInstruction: SYSTEM_INSTRUCTION },
         });
-
-        let emittedAny = false;
         for await (const chunk of stream) {
           const delta = chunk.text;
           if (delta) {
             emittedAny = true;
             writeEvent({ delta });
+          }
+        }
+        return emittedAny;
+      };
+
+      try {
+        let emittedAny = false;
+        try {
+          emittedAny = await runStreamWithModel('gemini-4-hydrogen');
+        } catch (primaryErr) {
+          const errStatus = Number(primaryErr?.status || 0);
+          if ((errStatus === 404 || errStatus === 400) && !isInvalidApiKeyError(primaryErr)) {
+            emittedAny = await runStreamWithModel('gemini-2.5-flash');
+          } else {
+            throw primaryErr;
           }
         }
 
@@ -116,12 +136,15 @@ export default async function handler(req) {
           writeEvent({ done: true });
         }
       } catch (err) {
-        const msg =
-          err?.status === 429
-            ? 'Перевищено ліміт запитів до Gemini. Зачекайте трохи і спробуйте знову.'
-            : err?.status === 403 || err?.status === 401
-            ? 'Помилка авторизації Gemini API. Перевірте GEMINI_API_KEY у налаштуваннях Netlify.'
-            : 'Не вдалося отримати відповідь від Gemini. Спробуйте ще раз за кілька секунд.';
+        console.error('Netlify chat stream error:', err?.status, err?.message || err);
+        const rawStatus = Number(err?.status || 0);
+        const msg = isInvalidApiKeyError(err)
+          ? 'Недійсний GEMINI_API_KEY у налаштуваннях Netlify.'
+          : rawStatus === 429
+          ? 'Перевищено ліміт запитів до Gemini. Зачекайте трохи і спробуйте знову.'
+          : rawStatus === 403 || rawStatus === 401
+          ? 'Помилка авторизації Gemini API. Перевірте GEMINI_API_KEY у налаштуваннях Netlify.'
+          : `Не вдалося отримати відповідь від Gemini (${rawStatus || 'помилка сервера'}). Спробуйте ще раз за кілька секунд.`;
         writeEvent({ error: msg });
       } finally {
         controller.close();

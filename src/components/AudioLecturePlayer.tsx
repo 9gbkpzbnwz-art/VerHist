@@ -218,13 +218,18 @@ export const AudioLecturePlayer: React.FC<AudioLecturePlayerProps> = ({
           });
         }
       } catch (err: unknown) {
-        if ((err as { name?: string })?.name === 'AbortError') return;
+        const errName = (err as { name?: string })?.name;
+        if (errName === 'AbortError') return;
         setIsPlaying(false);
-        setErrorMsg(
-          err instanceof Error
-            ? err.message
-            : 'Помилка відтворення аудіолекції. Спробуйте ще раз.',
-        );
+        if (errName === 'NotAllowedError') {
+          setErrorMsg('Аудіо завантажено — натисніть «Слухати лекцію» ще раз, щоб увімкнути звук.');
+        } else {
+          setErrorMsg(
+            err instanceof Error
+              ? err.message
+              : 'Помилка відтворення аудіолекції. Спробуйте ще раз.',
+          );
+        }
       } finally {
         if (activeSessionKeyRef.current === sessionKey) {
           setIsLoadingChapter(false);

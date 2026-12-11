@@ -4,6 +4,56 @@ const ALLOWED_TTS_VOICES = new Set(['Kore', 'Charon', 'Zephyr', 'Puck', 'Fenrir'
 const MAX_TTS_CACHE_ENTRIES = 40;
 const ttsWavCache = new Map();
 
+function ensureWavBuffer(rawBuffer, mimeType = '') {
+  if (
+    rawBuffer.length >= 4 &&
+    rawBuffer[0] === 0x52 && // R
+    rawBuffer[1] === 0x49 && // I
+    rawBuffer[2] === 0x46 && // F
+    rawBuffer[3] === 0x46 // F
+  ) {
+    return rawBuffer;
+  }
+
+  // Raw 16-bit mono PCM (24kHz default from Gemini TTS) -> wrap with 44-byte WAV header
+  let sampleRate = 24000;
+  const rateMatch = /rate=(\d+)/i.exec(String(mimeType));
+  if (rateMatch) {
+    const parsed = Number(rateMatch[1]);
+    if (Number.isFinite(parsed) && parsed >= 8000 && parsed <= 96000) {
+      sampleRate = parsed;
+    }
+  }
+
+  const numChannels = 1;
+  const bitsPerSample = 16;
+  const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
+  const blockAlign = numChannels * (bitsPerSample / 8);
+  const dataSize = rawBuffer.length;
+
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0, 'ascii');
+  header.writeUInt32LE(36 + dataSize, 4);
+  header.write('WAVE', 8, 'ascii');
+  header.write('fmt ', 12, 'ascii');
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(numChannels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write('data', 36, 'ascii');
+  header.writeUInt32LE(dataSize, 40);
+
+  return Buffer.concat([header, rawBuffer]);
+}
+
+function isInvalidApiKeyError(err) {
+  const msg = String(err?.message || '').toLowerCase();
+  return msg.includes('api_key_invalid') || msg.includes('api key not valid');
+}
+
 export default async function handler(req) {
   if (req.method !== 'POST') {
     return new Response(JSON.stringify({ error: 'Method not allowed' }), {
@@ -22,7 +72,7 @@ export default async function handler(req) {
       });
     }
 
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
     if (!apiKey) {
       return new Response(
         JSON.stringify({
@@ -44,7 +94,7 @@ export default async function handler(req) {
       const cachedBuffer = ttsWavCache.get(effectiveCacheKey);
       ttsWavCache.delete(effectiveCacheKey);
       ttsWavCache.set(effectiveCacheKey, cachedBuffer);
-      return new Response(cachedBuffer, {
+      return new Response(new Uint8Array(cachedBuffer), {
         status: 200,
         headers: {
           'Content-Type': 'audio/wav',
@@ -61,43 +111,82 @@ export default async function handler(req) {
       },
     });
 
-    const response = await ttsAi.models.generateContent({
-      model: 'gemini-3.8-flash-lite-tts',
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            {
-              text: safeText,
-              speechMetadata: {
-                style:
-                  'Warm, articulate, engaging Ukrainian history lecturer explaining concepts clearly for high school students',
+    let response;
+    try {
+      response = await ttsAi.models.generateContent({
+        model: 'gemini-3.8-flash-lite-tts',
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: safeText,
+                speechMetadata: {
+                  style:
+                    'Warm, articulate, engaging Ukrainian history lecturer explaining concepts clearly for high school students',
+                },
               },
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: safeVoice },
             },
-          ],
-        },
-      ],
-      config: {
-        responseModalities: ['AUDIO'],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName: safeVoice },
           },
         },
-      },
-    });
+      });
+    } catch (primaryErr) {
+      if (isInvalidApiKeyError(primaryErr)) {
+        throw primaryErr;
+      }
+      const errStatus = Number(primaryErr?.status || 0);
+      // External public Gemini API keys may not expose preview alias or speechMetadata; retry standard public TTS model
+      if (errStatus === 404 || errStatus === 400) {
+        response = await ttsAi.models.generateContent({
+          model: 'gemini-2.5-flash-preview-tts',
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: `Озвуч виразно, спокійно та чітко українською мовою як викладач історії:\n\n${safeText}`,
+                },
+              ],
+            },
+          ],
+          config: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: safeVoice },
+              },
+            },
+          },
+        });
+      } else {
+        throw primaryErr;
+      }
+    }
 
-    const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    const inlinePart = response.candidates?.[0]?.content?.parts?.find((p) => p?.inlineData?.data);
+    const base64Audio = inlinePart?.inlineData?.data;
+    const mimeType = inlinePart?.inlineData?.mimeType || '';
+
     if (!base64Audio) {
       return new Response(
         JSON.stringify({
-          error: 'Модель озвучення не повернула аудіодані. Спробуйте ще раз або оберіть іншу частину лекції.',
+          error:
+            'Модель озвучення не повернула аудіодані. Спробуйте ще раз або скористайтеся офлайн-озвученням пристрою.',
         }),
         { status: 502, headers: { 'Content-Type': 'application/json' } },
       );
     }
 
-    const wavBuffer = Buffer.from(base64Audio, 'base64');
+    const rawBuffer = Buffer.from(base64Audio, 'base64');
+    const wavBuffer = ensureWavBuffer(rawBuffer, mimeType);
 
     if (effectiveCacheKey) {
       if (ttsWavCache.size >= MAX_TTS_CACHE_ENTRIES) {
@@ -107,7 +196,7 @@ export default async function handler(req) {
       ttsWavCache.set(effectiveCacheKey, wavBuffer);
     }
 
-    return new Response(wavBuffer, {
+    return new Response(new Uint8Array(wavBuffer), {
       status: 200,
       headers: {
         'Content-Type': 'audio/wav',
@@ -115,13 +204,27 @@ export default async function handler(req) {
       },
     });
   } catch (err) {
-    const status = err?.status === 429 ? 429 : err?.status === 403 || err?.status === 401 ? 403 : 500;
+    console.error('Netlify TTS error:', err?.status, err?.message || err);
+
+    if (isInvalidApiKeyError(err)) {
+      return new Response(
+        JSON.stringify({
+          error:
+            'Недійсний ключ GEMINI_API_KEY у налаштуваннях Netlify. Перевірте ключ у Environment variables або скористайтеся офлайн-озвученням нижче.',
+        }),
+        { status: 403, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    const rawStatus = Number(err?.status || 0);
+    const status = rawStatus === 429 ? 429 : rawStatus === 403 || rawStatus === 401 ? 403 : 500;
     const errorMsg =
       status === 429
-        ? 'Перевищено ліміт запитів на генерацію аудіо. Зачекайте кілька секунд і спробуйте знову.'
+        ? 'Перевищено ліміт запитів на генерацію аудіо. Зачекайте кілька секунд і спробуйте знову або увімкніть офлайн-озвучення нижче.'
         : status === 403
-        ? 'Помилка доступу Gemini TTS. Перевірте налаштування ключа GEMINI_API_KEY у Netlify.'
-        : 'Не вдалося синтезувати звукову лекцію. Спробуйте ще раз або скористайтеся офлайн-озвученням пристрою.';
+        ? 'Помилка доступу Gemini TTS. Перевірте налаштування GEMINI_API_KEY у Netlify.'
+        : `Не вдалося синтезувати звукову лекцію (${rawStatus || 'помилка сервера'}). Скористайтеся офлайн-озвученням пристрою нижче.`;
+
     return new Response(JSON.stringify({ error: errorMsg }), {
       status,
       headers: { 'Content-Type': 'application/json' },

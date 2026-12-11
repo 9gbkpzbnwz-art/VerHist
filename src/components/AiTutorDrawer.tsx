@@ -176,75 +176,109 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
       streamAbortRef.current = controller;
 
       try {
-        const res = await fetch('/api/ai/chat/stream', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            message: text,
-            history: historySnapshot.slice(-10).map((m) => ({ role: m.role, text: m.text })),
-            context: overrideContext ?? context,
-          }),
+        const requestBody = JSON.stringify({
+          message: text,
+          history: historySnapshot.slice(-10).map((m) => ({ role: m.role, text: m.text })),
+          context: overrideContext ?? context,
         });
 
-        if (!res.ok) {
-          const payload = (await res.json().catch(() => null)) as { error?: string } | null;
-          throw new Error(
-            payload?.error || 'Не вдалося зв’язатися з Gemini ботом. Спробуйте ще раз.',
-          );
-        }
-
-        if (!res.body) {
-          throw new Error('Сервер не відкрив потік відповіді Gemini.');
-        }
-
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
         let accumulated = '';
+        let streamError: unknown = null;
 
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
+        try {
+          const res = await fetch('/api/ai/chat/stream', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: requestBody,
+          });
 
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() ?? '';
+          if (!res.ok) {
+            const payload = (await res.json().catch(() => null)) as { error?: string } | null;
+            throw new Error(
+              payload?.error || 'Не вдалося зв’язатися з Gemini ботом. Спробуйте ще раз.',
+            );
+          }
 
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed.startsWith('data:')) continue;
-            const jsonStr = trimmed.slice(5).trim();
-            if (!jsonStr) continue;
+          if (!res.body) {
+            throw new Error('Сервер не відкрив потік відповіді Gemini.');
+          }
 
-            try {
-              const event = JSON.parse(jsonStr) as {
-                delta?: string;
-                done?: boolean;
-                error?: string;
-              };
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
 
-              if (event.error) {
-                throw new Error(event.error);
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop() ?? '';
+
+            for (const line of lines) {
+              const trimmed = line.trim();
+              if (!trimmed.startsWith('data:')) continue;
+              const jsonStr = trimmed.slice(5).trim();
+              if (!jsonStr) continue;
+
+              try {
+                const event = JSON.parse(jsonStr) as {
+                  delta?: string;
+                  done?: boolean;
+                  error?: string;
+                };
+
+                if (event.error) {
+                  throw new Error(event.error);
+                }
+
+                if (event.delta) {
+                  accumulated += event.delta;
+                  setMessages((prev) =>
+                    prev.map((m) => (m.id === botMsgId ? { ...m, text: accumulated } : m)),
+                  );
+                }
+              } catch (parseOrApiErr) {
+                if (parseOrApiErr instanceof SyntaxError) {
+                  continue;
+                }
+                throw parseOrApiErr;
               }
-
-              if (event.delta) {
-                accumulated += event.delta;
-                setMessages((prev) =>
-                  prev.map((m) => (m.id === botMsgId ? { ...m, text: accumulated } : m)),
-                );
-              }
-            } catch (parseOrApiErr) {
-              if (parseOrApiErr instanceof SyntaxError) {
-                continue;
-              }
-              throw parseOrApiErr;
             }
           }
+        } catch (err) {
+          if ((err as { name?: string })?.name === 'AbortError') {
+            throw err;
+          }
+          streamError = err;
         }
 
+        // Fallback to standard JSON endpoint if SSE stream returned empty or failed without emitting text
         if (!accumulated.trim()) {
-          throw new Error('Gemini бот не повернув текст відповіді. Спробуйте уточнити запитання.');
+          const fallbackRes = await fetch('/api/ai/chat', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: requestBody,
+          });
+
+          const fallbackPayload = (await fallbackRes.json().catch(() => null)) as {
+            reply?: string;
+            error?: string;
+          } | null;
+
+          if (!fallbackRes.ok || !fallbackPayload?.reply?.trim()) {
+            throw new Error(
+              fallbackPayload?.error ||
+                (streamError instanceof Error ? streamError.message : '') ||
+                'Gemini бот не повернув текст відповіді. Спробуйте уточнити запитання.',
+            );
+          }
+
+          setMessages((prev) =>
+            prev.map((m) => (m.id === botMsgId ? { ...m, text: fallbackPayload.reply! } : m)),
+          );
         }
       } catch (err: unknown) {
         if ((err as { name?: string })?.name === 'AbortError') {

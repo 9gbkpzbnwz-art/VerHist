@@ -45,6 +45,11 @@ function buildContents(message, history, context) {
   return [...formattedHistory, { role: 'user', parts: [{ text: userPrompt }] }];
 }
 
+function isInvalidApiKeyError(err) {
+  const msg = String(err?.message || '').toLowerCase();
+  return msg.includes('api_key_invalid') || msg.includes('api key not valid');
+}
+
 export default async function handler(req) {
   if (req.method !== 'POST') {
     return new Response(JSON.stringify({ error: 'Method not allowed' }), {
@@ -63,7 +68,7 @@ export default async function handler(req) {
       });
     }
 
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
     if (!apiKey) {
       return new Response(
         JSON.stringify({ error: 'Не налаштовано GEMINI_API_KEY у середовищі Netlify.' }),
@@ -78,11 +83,26 @@ export default async function handler(req) {
       },
     });
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: buildContents(message, history, context),
-      config: { systemInstruction: SYSTEM_INSTRUCTION },
-    });
+    const contents = buildContents(message, history, context);
+    let response;
+    try {
+      response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents,
+        config: { systemInstruction: SYSTEM_INSTRUCTION },
+      });
+    } catch (primaryErr) {
+      const errStatus = Number(primaryErr?.status || 0);
+      if ((errStatus === 404 || errStatus === 400) && !isInvalidApiKeyError(primaryErr)) {
+        response = await ai.models.generateContent({
+          model: 'gemini-2.5-flash',
+          contents,
+          config: { systemInstruction: SYSTEM_INSTRUCTION },
+        });
+      } else {
+        throw primaryErr;
+      }
+    }
 
     const reply = response.text?.trim() || '';
     if (!reply) {
@@ -97,13 +117,20 @@ export default async function handler(req) {
       headers: { 'Content-Type': 'application/json' },
     });
   } catch (err) {
-    const status = err?.status === 429 ? 429 : err?.status === 403 || err?.status === 401 ? 403 : 500;
+    if (isInvalidApiKeyError(err)) {
+      return new Response(
+        JSON.stringify({ error: 'Недійсний GEMINI_API_KEY у налаштуваннях Netlify.' }),
+        { status: 403, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    const rawStatus = Number(err?.status || 0);
+    const status = rawStatus === 429 ? 429 : rawStatus === 403 || rawStatus === 401 ? 403 : 500;
     const errorMsg =
       status === 429
         ? 'Перевищено ліміт запитів до Gemini. Зачекайте трохи і спробуйте знову.'
         : status === 403
         ? 'Помилка авторизації Gemini API. Перевірте GEMINI_API_KEY у налаштуваннях Netlify.'
-        : 'Помилка запиту до Gemini API. Спробуйте ще раз.';
+        : `Помилка запиту до Gemini API (${rawStatus || 'помилка сервера'}). Спробуйте ще раз.`;
     return new Response(JSON.stringify({ error: errorMsg }), {
       status,
       headers: { 'Content-Type': 'application/json' },
