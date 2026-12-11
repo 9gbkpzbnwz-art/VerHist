@@ -6,7 +6,6 @@ import { CareerView } from './components/CareerView';
 import { CurriculumView } from './components/CurriculumView';
 import { HistoryGamesView } from './components/HistoryGamesView';
 import { LessonDetailView, type LessonViewMode } from './components/LessonDetailView';
-import { MobileBottomNav } from './components/MobileBottomNav';
 import { MnemonicsView } from './components/MnemonicsView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ProfileView } from './components/ProfileView';
@@ -110,7 +109,7 @@ export default function App() {
         currentAvatar={currentAvatar}
       />
 
-      <main className="flex-1 max-w-[1180px] w-full mx-auto px-3.5 sm:px-6 py-6 sm:py-8 pb-24 md:pb-12">
+      <main className="flex-1 max-w-[1180px] w-full mx-auto px-3.5 sm:px-6 py-6 sm:py-8 pb-10 sm:pb-12">
         {activeTab === 'curriculum' && selectedLesson ? (
           <LessonDetailView
             lesson={selectedLesson}
@@ -195,11 +194,6 @@ export default function App() {
       <footer className="hidden md:block text-center text-xs text-[#718096] dark:text-[#b4bfd0] pb-8 px-4">
         VerHist · Вивчай історію крок за кроком · Навчальні матеріали для підготовки до НМТ
       </footer>
-
-      <MobileBottomNav
-        activeTab={activeTab}
-        onSelectTab={handleSelectTab}
-      />
 
       <AiTutorDrawer
         isOpen={aiOpen}
