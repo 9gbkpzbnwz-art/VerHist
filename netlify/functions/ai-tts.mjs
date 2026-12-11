@@ -1,21 +1,42 @@
+import { Buffer } from 'node:buffer';
 import { GoogleGenAI } from '@google/genai';
 
 const ALLOWED_TTS_VOICES = new Set(['Kore', 'Charon', 'Zephyr', 'Puck', 'Fenrir']);
 const MAX_TTS_CACHE_ENTRIES = 40;
 const ttsWavCache = new Map();
 
+function cleanApiKey(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^["']+|["']+$/g, '')
+    .trim();
+}
+
+function sanitizeErrorDetail(err) {
+  const status = err?.status ? `[${err.status}] ` : '';
+  const raw = String(err?.message || '')
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[KEY]')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return `${status}${raw}`.slice(0, 180);
+}
+
+function isInvalidApiKeyError(err) {
+  const msg = String(err?.message || '').toLowerCase();
+  return msg.includes('api_key_invalid') || msg.includes('api key not valid');
+}
+
 function ensureWavBuffer(rawBuffer, mimeType = '') {
   if (
     rawBuffer.length >= 4 &&
-    rawBuffer[0] === 0x52 && // R
-    rawBuffer[1] === 0x49 && // I
-    rawBuffer[2] === 0x46 && // F
-    rawBuffer[3] === 0x46 // F
+    rawBuffer[0] === 0x52 &&
+    rawBuffer[1] === 0x49 &&
+    rawBuffer[2] === 0x46 &&
+    rawBuffer[3] === 0x46
   ) {
     return rawBuffer;
   }
 
-  // Raw 16-bit mono PCM (24kHz default from Gemini TTS) -> wrap with 44-byte WAV header
   let sampleRate = 24000;
   const rateMatch = /rate=(\d+)/i.exec(String(mimeType));
   if (rateMatch) {
@@ -49,11 +70,6 @@ function ensureWavBuffer(rawBuffer, mimeType = '') {
   return Buffer.concat([header, rawBuffer]);
 }
 
-function isInvalidApiKeyError(err) {
-  const msg = String(err?.message || '').toLowerCase();
-  return msg.includes('api_key_invalid') || msg.includes('api key not valid');
-}
-
 export default async function handler(req) {
   if (req.method !== 'POST') {
     return new Response(JSON.stringify({ error: 'Method not allowed' }), {
@@ -72,11 +88,11 @@ export default async function handler(req) {
       });
     }
 
-    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    const apiKey = cleanApiKey(process.env.GEMINI_API_KEY);
     if (!apiKey) {
       return new Response(
         JSON.stringify({
-          error: 'Озвучення Gemini тимчасово недоступне: не налаштовано GEMINI_API_KEY у Netlify.',
+          error: 'Озвучення Gemini недоступне: не задано GEMINI_API_KEY у налаштуваннях Netlify.',
         }),
         { status: 503, headers: { 'Content-Type': 'application/json' } },
       );
@@ -143,7 +159,6 @@ export default async function handler(req) {
         throw primaryErr;
       }
       const errStatus = Number(primaryErr?.status || 0);
-      // External public Gemini API keys may not expose preview alias or speechMetadata; retry standard public TTS model
       if (errStatus === 404 || errStatus === 400) {
         response = await ttsAi.models.generateContent({
           model: 'gemini-2.5-flash-preview-tts',
@@ -218,12 +233,13 @@ export default async function handler(req) {
 
     const rawStatus = Number(err?.status || 0);
     const status = rawStatus === 429 ? 429 : rawStatus === 403 || rawStatus === 401 ? 403 : 500;
+    const detail = sanitizeErrorDetail(err);
     const errorMsg =
       status === 429
-        ? 'Перевищено ліміт запитів на генерацію аудіо. Зачекайте кілька секунд і спробуйте знову або увімкніть офлайн-озвучення нижче.'
+        ? 'Перевищено ліміт запитів на генерацію аудіо. Зачекайте кілька секунд або скористайтеся офлайн-озвученням нижче.'
         : status === 403
-        ? 'Помилка доступу Gemini TTS. Перевірте налаштування GEMINI_API_KEY у Netlify.'
-        : `Не вдалося синтезувати звукову лекцію (${rawStatus || 'помилка сервера'}). Скористайтеся офлайн-озвученням пристрою нижче.`;
+        ? `Помилка доступу Gemini TTS (${detail}). Перевірте GEMINI_API_KEY у Netlify.`
+        : `Не вдалося синтезувати звукову лекцію (${detail || 'помилка сервера'}). Скористайтеся офлайн-озвученням нижче.`;
 
     return new Response(JSON.stringify({ error: errorMsg }), {
       status,

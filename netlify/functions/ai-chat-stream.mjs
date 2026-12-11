@@ -15,6 +15,27 @@ const SYSTEM_INSTRUCTION = `Ти — VerHist Gemini Бот, персональн
 - Якщо запитання виходить за межі історії, навчання, вступу чи психологічної підтримки, ввічливо поверни розмову до підготовки учня.
 - Пиши структуровано: короткими абзацами або маркованими списками, виділяй **ключові дати й поняття** жирним, уникай суцільних стін тексту.`;
 
+function cleanApiKey(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^["']+|["']+$/g, '')
+    .trim();
+}
+
+function sanitizeErrorDetail(err) {
+  const status = err?.status ? `[${err.status}] ` : '';
+  const raw = String(err?.message || '')
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[KEY]')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return `${status}${raw}`.slice(0, 180);
+}
+
+function isInvalidApiKeyError(err) {
+  const msg = String(err?.message || '').toLowerCase();
+  return msg.includes('api_key_invalid') || msg.includes('api key not valid');
+}
+
 function buildContents(message, history, context) {
   const contextParts = [];
   if (context?.topicTitle) contextParts.push(`Поточна тема учня: ${String(context.topicTitle).slice(0, 200)}`);
@@ -45,11 +66,6 @@ function buildContents(message, history, context) {
   return [...formattedHistory, { role: 'user', parts: [{ text: userPrompt }] }];
 }
 
-function isInvalidApiKeyError(err) {
-  const msg = String(err?.message || '').toLowerCase();
-  return msg.includes('api_key_invalid') || msg.includes('api key not valid');
-}
-
 export default async function handler(req) {
   if (req.method !== 'POST') {
     return new Response(JSON.stringify({ error: 'Method not allowed' }), {
@@ -76,7 +92,7 @@ export default async function handler(req) {
     });
   }
 
-  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  const apiKey = cleanApiKey(process.env.GEMINI_API_KEY);
   if (!apiKey) {
     return new Response(
       JSON.stringify({ error: 'Gemini бот тимчасово недоступний: не налаштовано GEMINI_API_KEY у Netlify.' }),
@@ -86,6 +102,13 @@ export default async function handler(req) {
 
   const ai = new GoogleGenAI({
     apiKey,
+    httpOptions: {
+      headers: { 'User-Agent': 'aistudio-build' },
+    },
+  });
+  const betaAi = new GoogleGenAI({
+    apiKey,
+    apiVersion: 'v1beta',
     httpOptions: {
       headers: { 'User-Agent': 'aistudio-build' },
     },
@@ -100,9 +123,9 @@ export default async function handler(req) {
         controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
       };
 
-      const runStreamWithModel = async (modelName) => {
+      const runStreamWithModel = async (client, modelName) => {
         let emittedAny = false;
-        const stream = await ai.models.generateContentStream({
+        const stream = await client.models.generateContentStream({
           model: modelName,
           contents,
           config: { systemInstruction: SYSTEM_INSTRUCTION },
@@ -120,11 +143,21 @@ export default async function handler(req) {
       try {
         let emittedAny = false;
         try {
-          emittedAny = await runStreamWithModel('gemini-4-hydrogen');
+          emittedAny = await runStreamWithModel(ai, 'gemini-4-hydrogen');
         } catch (primaryErr) {
+          if (isInvalidApiKeyError(primaryErr)) throw primaryErr;
           const errStatus = Number(primaryErr?.status || 0);
-          if ((errStatus === 404 || errStatus === 400) && !isInvalidApiKeyError(primaryErr)) {
-            emittedAny = await runStreamWithModel('gemini-2.5-flash');
+          if (errStatus === 404 || errStatus === 400) {
+            try {
+              emittedAny = await runStreamWithModel(betaAi, 'gemini-2.5-flash');
+            } catch (secondErr) {
+              if (isInvalidApiKeyError(secondErr)) throw secondErr;
+              if (Number(secondErr?.status) === 404 || Number(secondErr?.status) === 429) {
+                emittedAny = await runStreamWithModel(betaAi, 'gemini-2.5-flash-lite');
+              } else {
+                throw secondErr;
+              }
+            }
           } else {
             throw primaryErr;
           }
@@ -138,13 +171,14 @@ export default async function handler(req) {
       } catch (err) {
         console.error('Netlify chat stream error:', err?.status, err?.message || err);
         const rawStatus = Number(err?.status || 0);
+        const detail = sanitizeErrorDetail(err);
         const msg = isInvalidApiKeyError(err)
           ? 'Недійсний GEMINI_API_KEY у налаштуваннях Netlify.'
           : rawStatus === 429
           ? 'Перевищено ліміт запитів до Gemini. Зачекайте трохи і спробуйте знову.'
           : rawStatus === 403 || rawStatus === 401
-          ? 'Помилка авторизації Gemini API. Перевірте GEMINI_API_KEY у налаштуваннях Netlify.'
-          : `Не вдалося отримати відповідь від Gemini (${rawStatus || 'помилка сервера'}). Спробуйте ще раз за кілька секунд.`;
+          ? `Помилка авторизації Gemini API (${detail}). Перевірте GEMINI_API_KEY у налаштуваннях Netlify.`
+          : `Не вдалося отримати відповідь від Gemini (${detail || 'помилка сервера'}). Спробуйте ще раз.`;
         writeEvent({ error: msg });
       } finally {
         controller.close();
