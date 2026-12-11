@@ -1,7 +1,49 @@
 import { GoogleGenAI } from '@google/genai';
 
-const SYSTEM_INSTRUCTION = `Ти — VerHist ШІ-репетитор, фаховий викладач історії України та експерт із підготовки до НМТ.
-Відповідай українською мовою точно за програмою НМТ, стисло і структуровано. Коли просять асоціацію до дати — давай яскравий мнемонічний образ.`;
+const SYSTEM_INSTRUCTION = `Ти — VerHist Gemini Бот, персональний інтелектуальний наставник для українських старшокласників і абітурієнтів.
+Твоя мова — виключно грамотна, жива, тепла й зрозуміла українська мова.
+
+Сфери, у яких ти допомагаєш учню:
+1. Підготовка до НМТ з історії України (усі 32 теми та 6 історичних оглядів: дати, постаті, терміни, причинно-наслідкові зв’язки, типові пастки тестів).
+2. Мнемоніка й асоціації: яскраві, дотепні образи або рими для легкого запам’ятовування дат і подій.
+3. Міні-тренування: якщо учень просить перевірити знання, дай 1–3 короткі питання формату НМТ або розбери його відповідь із поясненням.
+4. Профорієнтація та вступ до університетів України: допомагай оцінити відповідність професій, вибір спеціальності, конкурсний бал НМТ і стратегію подачі заяв.
+5. Психологічна підтримка перед НМТ: допомагай впоратися зі втомою, тривогою чи вигоранням, підтримуй реалістичними порадами.
+
+Правила роботи:
+- Не вигадуй неіснуючих дат або історичних фактів.
+- Якщо запитання виходить за межі історії, навчання, вступу чи психологічної підтримки, ввічливо поверни розмову до підготовки учня.
+- Пиши структуровано: короткими абзацами або маркованими списками, виділяй **ключові дати й поняття** жирним, уникай суцільних стін тексту.`;
+
+function buildContents(message, history, context) {
+  const contextParts = [];
+  if (context?.topicTitle) contextParts.push(`Поточна тема учня: ${String(context.topicTitle).slice(0, 200)}`);
+  if (context?.date) contextParts.push(`Дата, яку вивчає учень: ${String(context.date).slice(0, 80)}`);
+  if (context?.event) contextParts.push(`Подія: ${String(context.event).slice(0, 200)}`);
+  if (context?.mode === 'mnemonic') {
+    contextParts.push('Учень просить придумати нову, ще яскравішу асоціацію для запам’ятовування цієї дати чи події.');
+  }
+
+  const formattedHistory = Array.isArray(history)
+    ? history
+        .slice(-10)
+        .filter(
+          (item) =>
+            item &&
+            (item.role === 'user' || item.role === 'model') &&
+            typeof item.text === 'string' &&
+            item.text.trim().length > 0,
+        )
+        .map((item) => ({ role: item.role, parts: [{ text: item.text.slice(0, 2500) }] }))
+    : [];
+
+  const userPrompt =
+    contextParts.length > 0
+      ? `[Контекст: ${contextParts.join(' | ')}]\n\nЗапитання учня: ${message.trim().slice(0, 2500)}`
+      : message.trim().slice(0, 2500);
+
+  return [...formattedHistory, { role: 'user', parts: [{ text: userPrompt }] }];
+}
 
 export default async function handler(req) {
   if (req.method !== 'POST') {
@@ -23,10 +65,10 @@ export default async function handler(req) {
 
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
-      return new Response(JSON.stringify({ error: 'Не налаштовано GEMINI_API_KEY у середовищі Netlify.' }), {
-        status: 503,
-        headers: { 'Content-Type': 'application/json' },
-      });
+      return new Response(
+        JSON.stringify({ error: 'Не налаштовано GEMINI_API_KEY у середовищі Netlify.' }),
+        { status: 503, headers: { 'Content-Type': 'application/json' } },
+      );
     }
 
     const ai = new GoogleGenAI({
@@ -36,38 +78,35 @@ export default async function handler(req) {
       },
     });
 
-    const contextParts = [];
-    if (context?.topicTitle) contextParts.push(`Тема: ${String(context.topicTitle).slice(0, 200)}`);
-    if (context?.date) contextParts.push(`Дата: ${String(context.date).slice(0, 80)}`);
-    if (context?.event) contextParts.push(`Подія: ${String(context.event).slice(0, 200)}`);
-    if (context?.mode === 'mnemonic') contextParts.push('Потрібна нова асоціація для запам’ятовування.');
-
-    const formattedHistory = Array.isArray(history)
-      ? history
-          .slice(-8)
-          .filter((item) => item && (item.role === 'user' || item.role === 'model') && typeof item.text === 'string')
-          .map((item) => ({ role: item.role, parts: [{ text: item.text.slice(0, 2000) }] }))
-      : [];
-
-    const userPrompt =
-      contextParts.length > 0
-        ? `[Контекст: ${contextParts.join(' | ')}]\n\nЗапитання учня: ${message.trim().slice(0, 2000)}`
-        : message.trim().slice(0, 2000);
-
     const response = await ai.models.generateContent({
       model: 'gemini-4-hydrogen',
-      contents: [...formattedHistory, { role: 'user', parts: [{ text: userPrompt }] }],
+      contents: buildContents(message, history, context),
       config: { systemInstruction: SYSTEM_INSTRUCTION },
     });
 
-    return new Response(JSON.stringify({ reply: response.text?.trim() || '' }), {
+    const reply = response.text?.trim() || '';
+    if (!reply) {
+      return new Response(
+        JSON.stringify({ error: 'ШІ повернув порожню відповідь. Спробуйте переформулювати запитання.' }),
+        { status: 502, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    return new Response(JSON.stringify({ reply }), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     });
   } catch (err) {
-    return new Response(
-      JSON.stringify({ error: 'Помилка запиту до Gemini API. Спробуйте ще раз.' }),
-      { status: 500, headers: { 'Content-Type': 'application/json' } },
-    );
+    const status = err?.status === 429 ? 429 : err?.status === 403 || err?.status === 401 ? 403 : 500;
+    const errorMsg =
+      status === 429
+        ? 'Перевищено ліміт запитів до Gemini. Зачекайте трохи і спробуйте знову.'
+        : status === 403
+        ? 'Помилка авторизації Gemini API. Перевірте GEMINI_API_KEY у налаштуваннях Netlify.'
+        : 'Помилка запиту до Gemini API. Спробуйте ще раз.';
+    return new Response(JSON.stringify({ error: errorMsg }), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    });
   }
 }

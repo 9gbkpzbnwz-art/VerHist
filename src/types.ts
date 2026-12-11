@@ -137,6 +137,108 @@ export interface QuizAttemptSummary {
   eraBreakdown?: Record<number, { correct: number; total: number }>;
 }
 
+export type SupportMoodCategory = 'all' | 'tired' | 'anxiety' | 'doubt' | 'confidence';
+
+export interface SupportQuote {
+  id: string;
+  text: string;
+  author: string;
+  role: string;
+  category: Exclude<SupportMoodCategory, 'all'>;
+  reflection: string;
+}
+
+export interface BurnoutTip {
+  id: string;
+  title: string;
+  summary: string;
+  action: string;
+}
+
+export type CareerDimension =
+  | 'analytical'
+  | 'legal'
+  | 'social'
+  | 'creative'
+  | 'organizational'
+  | 'practical';
+
+export type CareerCategory =
+  | 'Право та держава'
+  | 'Медіа й комунікації'
+  | 'Наука й культура'
+  | 'Люди та освіта'
+  | 'Бізнес, аналітика й IT';
+
+export interface ProfessionProfile {
+  id: string;
+  title: string;
+  category: CareerCategory;
+  shortTagline: string;
+  description: string;
+  responsibilities: string[];
+  suitedFor: string[];
+  nmtSubjects: string[];
+  historyConnection: string;
+  workplaces: string[];
+  weights: Record<CareerDimension, number>;
+}
+
+export interface CareerQuestionOption {
+  label: string;
+  scores: Partial<Record<CareerDimension, number>>;
+}
+
+export interface CareerQuestion {
+  id: string;
+  prompt: string;
+  options: CareerQuestionOption[];
+}
+
+export interface CareerTestResult {
+  topDimension: CareerDimension;
+  scores: Record<CareerDimension, number>;
+  topProfessionIds: string[];
+  completedAt: string;
+}
+
+export interface GameStats {
+  bestTimelineScore: number;
+  bestTimelineStreak: number;
+  bestPairsScore: number;
+  bestBlitzScore: number;
+  gamesPlayed: number;
+}
+
+export type UniversityCity =
+  | 'Київ'
+  | 'Львів'
+  | 'Харків'
+  | 'Чернівці'
+  | 'Одеса'
+  | 'Дніпро';
+
+export interface UniversityProgram {
+  professionId: string;
+  specialtyCode: string;
+  specialtyName: string;
+  budgetMin: number;
+  contractMin: number;
+  note: string;
+}
+
+export interface UniversityProfile {
+  id: string;
+  name: string;
+  shortName: string;
+  city: UniversityCity;
+  tagline: string;
+  description: string;
+  highlights: string[];
+  vstupUrl: string;
+  programs: UniversityProgram[];
+}
+
 export interface UserProfileState {
   name: string;
   avatarId: string;
@@ -146,6 +248,11 @@ export interface UserProfileState {
   attempts: QuizAttemptSummary[];
   masteredMnemonics: string[];
   seenDiagnosticIds: string[];
+  favoriteQuoteIds: string[];
+  favoriteUniversityIds: string[];
+  latestMood?: { moodId: string; date: string };
+  careerResult?: CareerTestResult;
+  gameStats?: GameStats;
   theme: 'light' | 'dark';
 }
 

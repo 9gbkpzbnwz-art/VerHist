@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
   Calendar,
   CheckCircle2,
   ClipboardCheck,
+  Headphones,
   Lightbulb,
   MessageSquare,
   Sparkles,
@@ -12,11 +13,16 @@ import {
 } from 'lucide-react';
 import { ERAS } from '../data/eras';
 import { getLessonQuestions, reshuffleQuestionOptionsDynamic } from '../data/questionBuilder';
+import { AudioLecturePlayer } from './AudioLecturePlayer';
 import { QuizRunner } from './QuizRunner';
 import type { AiChatContext, LessonRecord, QuizAttemptSummary } from '../types';
 
+export type LessonViewMode = 'notes' | 'audio' | 'quiz';
+
 interface LessonDetailViewProps {
   lesson: LessonRecord;
+  initialMode?: LessonViewMode;
+  autoPlayAudio?: boolean;
   isCompleted: boolean;
   bestScore?: { best: number; total: number };
   onBack: () => void;
@@ -27,6 +33,8 @@ interface LessonDetailViewProps {
 
 export const LessonDetailView: React.FC<LessonDetailViewProps> = ({
   lesson,
+  initialMode = 'notes',
+  autoPlayAudio = false,
   isCompleted,
   bestScore,
   onBack,
@@ -34,8 +42,12 @@ export const LessonDetailView: React.FC<LessonDetailViewProps> = ({
   onRecordAttempt,
   onAskAi,
 }) => {
-  const [activeMode, setActiveMode] = useState<'notes' | 'quiz'>('notes');
+  const [activeMode, setActiveMode] = useState<LessonViewMode>(initialMode);
   const [quizSeed, setQuizSeed] = useState(0);
+
+  useEffect(() => {
+    setActiveMode(initialMode);
+  }, [lesson.id, initialMode]);
 
   const era = ERAS.find((e) => e.id === lesson.eraId);
 
@@ -116,7 +128,7 @@ export const LessonDetailView: React.FC<LessonDetailViewProps> = ({
           {lesson.summaryLead}
         </p>
 
-        {/* Segmented switch: Notes vs 24-question Test */}
+        {/* Segmented switch: Notes vs Audio Lecture vs 24-question Test */}
         <div className="pt-2 flex items-center gap-1 p-1 rounded-xl bg-[#f4ecd9] dark:bg-[#0c1422] border border-[#e9e1d3] dark:border-[#2a3b58] w-fit max-w-full overflow-x-auto">
           <button
             type="button"
@@ -129,6 +141,19 @@ export const LessonDetailView: React.FC<LessonDetailViewProps> = ({
           >
             <BookOpen className="w-4 h-4" />
             <span>Конспект і матеріали</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveMode('audio')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-colors min-h-[40px] whitespace-nowrap shrink-0 ${
+              activeMode === 'audio'
+                ? 'bg-[#101b2d] dark:bg-[#d6ad62] text-[#d6ad62] dark:text-[#101b2d] shadow-sm'
+                : 'text-[#526075] dark:text-[#b4bfd0] hover:text-[#101b2d] dark:hover:text-white'
+            }`}
+          >
+            <Headphones className="w-4 h-4" />
+            <span>Аудіолекція</span>
           </button>
 
           <button
@@ -158,8 +183,38 @@ export const LessonDetailView: React.FC<LessonDetailViewProps> = ({
           onExit={() => setActiveMode('notes')}
           onAskAi={onAskAi}
         />
+      ) : activeMode === 'audio' ? (
+        <AudioLecturePlayer lesson={lesson} autoPlayOnMount={autoPlayAudio} />
       ) : (
         <div className="space-y-8">
+          {/* Quick Audio Lecture Callout Banner */}
+          <div className="rounded-[20px] border border-[#d6ad62]/70 bg-[#fbf5e8] dark:bg-[#192840] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 vh-shadow">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#101b2d] dark:bg-[#d6ad62] text-[#d6ad62] dark:text-[#101b2d] flex items-center justify-center shrink-0">
+                <Headphones className="w-5 h-5" />
+              </div>
+              <div className="space-y-0.5">
+                <h2 className="font-display text-base sm:text-lg font-bold text-[#101b2d] dark:text-[#fffdf8]">
+                  Доступна звукова лекція до цієї теми
+                </h2>
+                <p className="text-xs sm:text-sm text-[#526075] dark:text-[#b4bfd0]">
+                  Послідовний розбір подій, дат, діячів та типових пасток НМТ із вибором голосу й швидкості.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveMode('audio');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#101b2d] dark:bg-[#d6ad62] text-white dark:text-[#101b2d] text-xs sm:text-sm font-bold hover:brightness-110 transition-all min-h-[42px] whitespace-nowrap shrink-0"
+            >
+              <Headphones className="w-4 h-4 shrink-0" />
+              <span>Слухати лекцію</span>
+            </button>
+          </div>
+
           {/* Structured summary sections */}
           <section className="space-y-4">
             <h2 className="font-display text-xl sm:text-2xl font-bold text-[#101b2d] dark:text-[#fffdf8]">

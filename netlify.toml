@@ -7,9 +7,22 @@
   node_bundler = "esbuild"
 
 [[redirects]]
+  from = "/api/ai/chat/stream"
+  to = "/.netlify/functions/ai-chat-stream"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/api/ai/chat"
   to = "/.netlify/functions/ai-chat"
   status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/ai/tts"
+  to = "/.netlify/functions/ai-tts"
+  status = 200
+  force = true
 
 [[redirects]]
   from = "/*"

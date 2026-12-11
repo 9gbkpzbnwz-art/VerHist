@@ -1,13 +1,18 @@
 import React, { useState } from 'react';
-import { Check, Moon, RotateCcw, Sun, User } from 'lucide-react';
+import type { User as SupabaseUser } from '@supabase/supabase-js';
+import { Check, Cloud, Moon, RotateCcw, Sun, User } from 'lucide-react';
 import { PROFILE_AVATARS } from '../data/avatars';
 import { AvatarPortrait } from './AvatarPortrait';
 import { PWAInstallButton } from './PWAInstallButton';
+import type { CloudSyncStatus } from '../hooks/useUserProfile';
 import type { ProfileAvatar, UserProfileState } from '../types';
 
 interface ProfileViewProps {
   profile: UserProfileState;
   currentAvatar: ProfileAvatar;
+  cloudUser: SupabaseUser | null;
+  syncStatus: CloudSyncStatus;
+  onOpenAuth: () => void;
   onSetName: (name: string) => void;
   onSetAvatarId: (id: string) => void;
   onSetGoalScore: (score: number) => void;
@@ -18,6 +23,9 @@ interface ProfileViewProps {
 export const ProfileView: React.FC<ProfileViewProps> = ({
   profile,
   currentAvatar,
+  cloudUser,
+  syncStatus,
+  onOpenAuth,
   onSetName,
   onSetAvatarId,
   onSetGoalScore,
@@ -46,6 +54,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={onOpenAuth}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#101b2d] dark:bg-[#d6ad62] text-white dark:text-[#101b2d] text-sm font-bold hover:brightness-110 transition-all min-h-[44px] max-w-full"
+          >
+            <Cloud className="w-4 h-4 shrink-0" />
+            <span className="truncate">
+              {cloudUser
+                ? syncStatus === 'syncing'
+                  ? 'Синхронізація...'
+                  : `Акаунт (${cloudUser.email})`
+                : 'Увійти або зареєструватись'}
+            </span>
+          </button>
           <button
             type="button"
             onClick={onToggleTheme}

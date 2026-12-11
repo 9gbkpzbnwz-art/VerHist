@@ -1,5 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, MessageSquare, Send, Sparkles, Trash2, X } from 'lucide-react';
+import {
+  Loader2,
+  MessageSquare,
+  Send,
+  Sparkles,
+  Square,
+  Trash2,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
 import type { AiChatContext, ChatMessage } from '../types';
 
 interface AiTutorDrawerProps {
@@ -10,11 +20,74 @@ interface AiTutorDrawerProps {
   onClearPendingPrompt: () => void;
 }
 
+const CHAT_STORAGE_KEY = 'verhist_gemini_bot_history_v1';
+
 const QUICK_CHIPS = [
-  'Дай іншу асоціацію для запам’ятовування',
-  'Поясни простими словами для НМТ',
-  'Які типові пастки трапляються в тестах?',
+  'Дай 2 тренувальні питання для НМТ',
+  'Придумай асоціацію для запам’ятовування',
+  'Поясни простими словами ключові пастки',
+  'Підкажи стратегію вибору спеціальності й вишу',
 ];
+
+function loadSavedMessages(): ChatMessage[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(CHAT_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (m): m is ChatMessage =>
+          Boolean(m) &&
+          typeof m === 'object' &&
+          typeof (m as ChatMessage).id === 'string' &&
+          ((m as ChatMessage).role === 'user' || (m as ChatMessage).role === 'model') &&
+          typeof (m as ChatMessage).text === 'string',
+      )
+      .slice(-30);
+  } catch {
+    return [];
+  }
+}
+
+function renderInlineBold(line: string): React.ReactNode[] {
+  const parts = line.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} className="font-bold text-[#101b2d] dark:text-[#fffdf8]">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
+const FormattedBotMessage: React.FC<{ text: string }> = ({ text }) => {
+  const lines = text.split('\n');
+  return (
+    <div className="space-y-1.5">
+      {lines.map((rawLine, idx) => {
+        const trimmed = rawLine.trim();
+        if (!trimmed) {
+          return <div key={idx} className="h-1" />;
+        }
+        if (trimmed.startsWith('- ') || trimmed.startsWith('* ') || trimmed.startsWith('• ')) {
+          const content = trimmed.slice(2);
+          return (
+            <div key={idx} className="flex items-start gap-2">
+              <span className="text-[#b68a42] dark:text-[#d6ad62] font-bold mt-0.5">•</span>
+              <span className="flex-1">{renderInlineBold(content)}</span>
+            </div>
+          );
+        }
+        return <p key={idx}>{renderInlineBold(rawLine)}</p>;
+      })}
+    </div>
+  );
+};
 
 export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
   isOpen,
@@ -23,71 +96,231 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
   pendingPrompt,
   onClearPendingPrompt,
 }) => {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>(() => loadSavedMessages());
   const [inputValue, setInputValue] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
+  const [isStreaming, setIsStreaming] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [loadingSpeechId, setLoadingSpeechId] = useState<string | null>(null);
+
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const lastHandledPromptRef = useRef<string | null>(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
+  const messagesRef = useRef<ChatMessage[]>(messages);
+  const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
+  const ttsBlobUrlRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+    try {
+      window.localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(messages.slice(-30)));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [messages]);
+
+  const stopBotAudio = useCallback(() => {
+    if (ttsAudioRef.current) {
+      ttsAudioRef.current.pause();
+      ttsAudioRef.current = null;
+    }
+    if (ttsBlobUrlRef.current) {
+      URL.revokeObjectURL(ttsBlobUrlRef.current);
+      ttsBlobUrlRef.current = null;
+    }
+    setSpeakingMsgId(null);
+    setLoadingSpeechId(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      streamAbortRef.current?.abort();
+      stopBotAudio();
+    };
+  }, [stopBotAudio]);
+
+  const handleStopStreaming = useCallback(() => {
+    streamAbortRef.current?.abort();
+    streamAbortRef.current = null;
+    setIsStreaming(false);
+  }, []);
 
   const sendMessage = useCallback(
     async (rawText: string, overrideContext?: AiChatContext) => {
       const text = rawText.trim();
-      if (!text || isLoading) return;
+      if (!text || isStreaming) return;
 
       setErrorText(null);
+      stopBotAudio();
+
+      const now = Date.now();
       const userMsg: ChatMessage = {
-        id: `u-${Date.now()}`,
+        id: `u-${now}`,
         role: 'user',
         text,
         timestamp: new Date().toISOString(),
       };
+      const botMsgId = `m-${now + 1}`;
+      const placeholderBotMsg: ChatMessage = {
+        id: botMsgId,
+        role: 'model',
+        text: '',
+        timestamp: new Date().toISOString(),
+      };
 
-      const historySnapshot = [...messages];
-      setMessages((prev) => [...prev, userMsg]);
-      setIsLoading(true);
+      const historySnapshot = messagesRef.current.filter((m) => m.text.trim().length > 0);
+      setMessages((prev) => [...prev, userMsg, placeholderBotMsg]);
+      setIsStreaming(true);
+
+      const controller = new AbortController();
+      streamAbortRef.current = controller;
 
       try {
-        const res = await fetch('/api/ai/chat', {
+        const res = await fetch('/api/ai/chat/stream', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
             message: text,
-            history: historySnapshot.map((m) => ({ role: m.role, text: m.text })),
+            history: historySnapshot.slice(-10).map((m) => ({ role: m.role, text: m.text })),
             context: overrideContext ?? context,
           }),
         });
 
-        const data = (await res.json().catch(() => ({}))) as {
-          reply?: string;
-          error?: string;
-        };
-
-        if (!res.ok || !data.reply) {
+        if (!res.ok) {
+          const payload = (await res.json().catch(() => null)) as { error?: string } | null;
           throw new Error(
-            data.error || 'Не вдалося зв’язатися з ШІ-репетитором. Спробуйте ще раз.',
+            payload?.error || 'Не вдалося зв’язатися з Gemini ботом. Спробуйте ще раз.',
           );
         }
 
-        const aiMsg: ChatMessage = {
-          id: `m-${Date.now()}`,
-          role: 'model',
-          text: data.reply,
-          timestamp: new Date().toISOString(),
-        };
-        setMessages((prev) => [...prev, aiMsg]);
+        if (!res.body) {
+          throw new Error('Сервер не відкрив потік відповіді Gemini.');
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let accumulated = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() ?? '';
+
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed.startsWith('data:')) continue;
+            const jsonStr = trimmed.slice(5).trim();
+            if (!jsonStr) continue;
+
+            try {
+              const event = JSON.parse(jsonStr) as {
+                delta?: string;
+                done?: boolean;
+                error?: string;
+              };
+
+              if (event.error) {
+                throw new Error(event.error);
+              }
+
+              if (event.delta) {
+                accumulated += event.delta;
+                setMessages((prev) =>
+                  prev.map((m) => (m.id === botMsgId ? { ...m, text: accumulated } : m)),
+                );
+              }
+            } catch (parseOrApiErr) {
+              if (parseOrApiErr instanceof SyntaxError) {
+                continue;
+              }
+              throw parseOrApiErr;
+            }
+          }
+        }
+
+        if (!accumulated.trim()) {
+          throw new Error('Gemini бот не повернув текст відповіді. Спробуйте уточнити запитання.');
+        }
       } catch (err: unknown) {
-        const msg =
+        if ((err as { name?: string })?.name === 'AbortError') {
+          // Keep partial text if already streamed, otherwise clean empty placeholder
+          setMessages((prev) =>
+            prev.filter((m) => !(m.id === botMsgId && m.text.trim().length === 0)),
+          );
+          return;
+        }
+        setMessages((prev) =>
+          prev.filter((m) => !(m.id === botMsgId && m.text.trim().length === 0)),
+        );
+        setErrorText(
           err instanceof Error
             ? err.message
-            : 'Сталася помилка під час запиту до ШІ.';
-        setErrorText(msg);
+            : 'Сталася помилка під час запиту до Gemini бота.',
+        );
       } finally {
-        setIsLoading(false);
+        if (streamAbortRef.current === controller) {
+          streamAbortRef.current = null;
+        }
+        setIsStreaming(false);
       }
     },
-    [context, isLoading, messages],
+    [context, isStreaming, stopBotAudio],
   );
+
+  const handleToggleSpeakMessage = async (msg: ChatMessage) => {
+    if (speakingMsgId === msg.id) {
+      stopBotAudio();
+      return;
+    }
+
+    stopBotAudio();
+    setErrorText(null);
+    setLoadingSpeechId(msg.id);
+
+    try {
+      const cleanText = msg.text.replace(/\*\*/g, '').slice(0, 4000);
+      const res = await fetch('/api/ai/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: cleanText,
+          voiceName: 'Kore',
+        }),
+      });
+
+      if (!res.ok) {
+        const errPayload = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(errPayload?.error || 'Не вдалося озвучити відповідь Gemini бота.');
+      }
+
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      ttsBlobUrlRef.current = url;
+      ttsAudioRef.current = audio;
+
+      audio.onended = () => {
+        stopBotAudio();
+      };
+      audio.onerror = () => {
+        stopBotAudio();
+      };
+
+      setSpeakingMsgId(msg.id);
+      setLoadingSpeechId(null);
+      await audio.play();
+    } catch (err: unknown) {
+      stopBotAudio();
+      setErrorText(
+        err instanceof Error ? err.message : 'Помилка озвучення відповіді.',
+      );
+    }
+  };
 
   useEffect(() => {
     if (isOpen && pendingPrompt && pendingPrompt !== lastHandledPromptRef.current) {
@@ -107,17 +340,17 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages, isLoading, isOpen]);
-
-  if (!isOpen) return null;
+  }, [messages, isStreaming, isOpen]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inputValue.trim() || isLoading) return;
+    if (!inputValue.trim() || isStreaming) return;
     const text = inputValue;
     setInputValue('');
     void sendMessage(text);
   };
+
+  if (!isOpen) return null;
 
   return (
     <div
@@ -138,10 +371,10 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
                 id="ai-tutor-title"
                 className="font-display text-lg font-bold text-white truncate"
               >
-                Запитати ШІ
+                VerHist Gemini Бот
               </h2>
               <p className="text-xs text-[#d6ad62] truncate">
-                Наставник із підготовки до НМТ · Gemini
+                Наставник із НМТ, профорієнтації та вступу
               </p>
             </div>
           </div>
@@ -151,10 +384,14 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  handleStopStreaming();
+                  stopBotAudio();
                   setMessages([]);
                   setErrorText(null);
+                  window.localStorage.removeItem(CHAT_STORAGE_KEY);
                 }}
                 title="Очистити діалог"
+                aria-label="Очистити діалог"
                 className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[#dce2eb] hover:bg-white/10"
               >
                 <Trash2 className="w-4 h-4" />
@@ -163,7 +400,7 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Закрити вікно ШІ"
+              aria-label="Закрити вікно Gemini бота"
               className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[#dce2eb] hover:bg-white/10"
             >
               <X className="w-5 h-5" />
@@ -183,21 +420,24 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
         )}
 
         {/* Messages Thread */}
-        <div ref={scrollRef} className="flex-1 overflow-y-auto p-5 space-y-4 bg-[#f7f1e5]/45 dark:bg-[#0c1422]">
+        <div
+          ref={scrollRef}
+          className="flex-1 overflow-y-auto p-5 space-y-4 bg-[#f7f1e5]/45 dark:bg-[#0c1422]"
+        >
           {messages.length === 0 ? (
             <div className="space-y-4 py-3">
               <div className="rounded-2xl border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] p-5 space-y-2 vh-shadow">
                 <p className="font-display text-base font-bold text-[#101b2d] dark:text-[#fffdf8]">
-                  Поставте будь-яке запитання з історії України
+                  Привіт! Я твій Gemini бот у VerHist
                 </p>
                 <p className="text-sm text-[#526075] dark:text-[#b4bfd0] leading-relaxed">
-                  Можете уточнити складну тему, попросити пояснення терміна, порівняння універсалів чи додаткову асоціацію до дати для НМТ.
+                  Запитуй про будь-яку з 32 тем історії України, проси мнемоніки для дат, міні-тести, поради щодо вибору вишу чи підтримку перед НМТ.
                 </p>
               </div>
 
               <div className="space-y-2">
                 <p className="text-xs font-semibold uppercase tracking-wider text-[#82632c] dark:text-[#d6ad62]">
-                  Швидкі підказки
+                  Швидкі запити
                 </p>
                 <div className="flex flex-col gap-2">
                   {QUICK_CHIPS.map((chip) => (
@@ -214,31 +454,68 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
               </div>
             </div>
           ) : (
-            messages.map((msg) => (
-              <div
-                key={msg.id}
-                className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
-              >
-                <div
-                  className={`max-w-[88%] rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${
-                    msg.role === 'user'
-                      ? 'bg-[#101b2d] text-white border border-[#d6ad62]/40'
-                      : 'border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] text-[#243044] dark:text-[#efe7d8]'
-                  }`}
-                >
-                  {msg.text}
-                </div>
-              </div>
-            ))
-          )}
+            messages.map((msg) => {
+              const isModel = msg.role === 'model';
+              const isEmptyStreamingBubble = isModel && msg.text.length === 0 && isStreaming;
+              const isSpeaking = speakingMsgId === msg.id;
+              const isLoadingVoice = loadingSpeechId === msg.id;
 
-          {isLoading && (
-            <div className="flex justify-start">
-              <div className="rounded-2xl border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] px-4 py-3 inline-flex items-center gap-2 text-sm text-[#526075] dark:text-[#b4bfd0]">
-                <Loader2 className="w-4 h-4 animate-spin text-[#b68a42] dark:text-[#d6ad62]" />
-                <span>ШІ готує відповідь...</span>
-              </div>
-            </div>
+              return (
+                <div
+                  key={msg.id}
+                  className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                >
+                  <div
+                    className={`max-w-[90%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                      msg.role === 'user'
+                        ? 'bg-[#101b2d] text-white border border-[#d6ad62]/40 whitespace-pre-wrap'
+                        : 'border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] text-[#243044] dark:text-[#efe7d8]'
+                    }`}
+                  >
+                    {isEmptyStreamingBubble ? (
+                      <div className="inline-flex items-center gap-2 text-[#526075] dark:text-[#b4bfd0]">
+                        <Loader2 className="w-4 h-4 animate-spin text-[#b68a42] dark:text-[#d6ad62]" />
+                        <span>Gemini формує відповідь...</span>
+                      </div>
+                    ) : isModel ? (
+                      <div className="space-y-2.5">
+                        <FormattedBotMessage text={msg.text} />
+
+                        {(!isStreaming || msg.id !== messages[messages.length - 1]?.id) && (
+                          <div className="pt-1.5 border-t border-[#e9e1d3]/70 dark:border-[#2a3b58] flex items-center justify-end">
+                            <button
+                              type="button"
+                              onClick={() => void handleToggleSpeakMessage(msg)}
+                              disabled={isLoadingVoice}
+                              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#82632c] dark:text-[#d6ad62] hover:underline min-h-[30px]"
+                            >
+                              {isLoadingVoice ? (
+                                <>
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  <span>Озвучуємо...</span>
+                                </>
+                              ) : isSpeaking ? (
+                                <>
+                                  <VolumeX className="w-3.5 h-3.5" />
+                                  <span>Зупинити</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Volume2 className="w-3.5 h-3.5" />
+                                  <span>Озвучити</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      msg.text
+                    )}
+                  </div>
+                </div>
+              );
+            })
           )}
 
           {errorText && (
@@ -259,9 +536,9 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
                 <button
                   key={chip}
                   type="button"
-                  disabled={isLoading}
+                  disabled={isStreaming}
                   onClick={() => void sendMessage(chip)}
-                  className="px-2.5 py-1.5 rounded-lg border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#f7f1e5]/70 dark:bg-[#162338] text-xs text-[#243044] dark:text-[#dce2eb] hover:border-[#d6ad62] whitespace-nowrap shrink-0"
+                  className="px-2.5 py-1.5 rounded-lg border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#f7f1e5]/70 dark:bg-[#162338] text-xs text-[#243044] dark:text-[#dce2eb] hover:border-[#d6ad62] disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
                   {chip}
                 </button>
@@ -274,18 +551,30 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
               type="text"
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
-              placeholder="Напишіть запитання з історії або дату..."
-              disabled={isLoading}
+              placeholder="Напишіть запитання Gemini боту..."
+              disabled={isStreaming}
               className="flex-1 min-w-0 h-11 px-3.5 rounded-xl border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#f7f1e5]/50 dark:bg-[#0c1422] text-sm text-[#243044] dark:text-[#efe7d8] placeholder:text-[#718096] focus:outline-none focus:ring-2 focus:ring-[#d6ad62]"
             />
-            <button
-              type="submit"
-              disabled={isLoading || !inputValue.trim()}
-              aria-label="Надіслати"
-              className="h-11 px-4 rounded-xl bg-[#d6ad62] text-[#101b2d] text-sm font-bold hover:brightness-105 disabled:opacity-50 transition-all inline-flex items-center justify-center shrink-0"
-            >
-              <Send className="w-4 h-4" />
-            </button>
+            {isStreaming ? (
+              <button
+                type="button"
+                onClick={handleStopStreaming}
+                aria-label="Зупинити генерацію"
+                title="Зупинити"
+                className="h-11 px-4 rounded-xl bg-[#9e3b33] text-white text-sm font-bold hover:brightness-110 transition-all inline-flex items-center justify-center shrink-0"
+              >
+                <Square className="w-4 h-4 fill-current" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!inputValue.trim()}
+                aria-label="Надіслати"
+                className="h-11 px-4 rounded-xl bg-[#d6ad62] text-[#101b2d] text-sm font-bold hover:brightness-105 disabled:opacity-50 transition-all inline-flex items-center justify-center shrink-0"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </form>
       </div>

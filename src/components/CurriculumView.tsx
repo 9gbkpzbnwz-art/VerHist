@@ -1,23 +1,33 @@
 import React, { useMemo, useState } from 'react';
+import type { User } from '@supabase/supabase-js';
 import {
   ArrowRight,
+  BarChart3,
   BookOpen,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Cloud,
   ExternalLink,
+  Headphones,
   Search,
-  Send,
 } from 'lucide-react';
 import { ALL_LESSONS } from '../data/lessons';
 import { ERAS } from '../data/eras';
 import { MNEMONICS } from '../data/mnemonics';
+import type { CloudSyncStatus } from '../hooks/useUserProfile';
+import type { LessonViewMode } from './LessonDetailView';
 import { PWAInstallButton } from './PWAInstallButton';
-import type { AiChatContext, UserProfileState } from '../types';
+import type { UserProfileState } from '../types';
 
 interface CurriculumViewProps {
   profile: UserProfileState;
-  onOpenLesson: (lessonId: string) => void;
-  onQuickAskAi: (prompt: string, context?: AiChatContext) => void;
+  cloudUser: User | null;
+  syncStatus: CloudSyncStatus;
+  onOpenAuth: () => void;
+  onOpenLesson: (lessonId: string, initialMode?: LessonViewMode) => void;
   onOpenSimulator: () => void;
+  onOpenAnalytics: () => void;
 }
 
 const VIDEO_COLLECTIONS: Array<{ title: string; era: string; query: string }> = [
@@ -55,14 +65,17 @@ const VIDEO_COLLECTIONS: Array<{ title: string; era: string; query: string }> = 
 
 export const CurriculumView: React.FC<CurriculumViewProps> = ({
   profile,
+  cloudUser,
+  syncStatus,
+  onOpenAuth,
   onOpenLesson,
-  onQuickAskAi,
   onOpenSimulator,
+  onOpenAnalytics,
 }) => {
   const [kindFilter, setKindFilter] = useState<'all' | 'topic' | 'overview'>('all');
   const [eraFilter, setEraFilter] = useState<number | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [quickAiInput, setQuickAiInput] = useState('');
+  const [videosOpen, setVideosOpen] = useState(false);
 
   const filteredLessons = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -93,13 +106,6 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
     ? `${Math.round((lastAttempt.score / lastAttempt.total) * 100)}%`
     : '—';
 
-  const handleQuickAiSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!quickAiInput.trim()) return;
-    onQuickAskAi(quickAiInput.trim(), { mode: 'question' });
-    setQuickAiInput('');
-  };
-
   return (
     <div className="space-y-8">
       {/* Aristocratic Hero + Author Profile Card */}
@@ -117,62 +123,29 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
             <p className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-[#d6ad62]">
               Історія починається сьогодні
             </p>
-            <h1 className="font-display text-3xl sm:text-[42px] font-bold leading-[1.12] text-white">
+            <h1 className="font-display text-3xl sm:text-[40px] font-bold leading-[1.12] text-white">
               Готуйся до НМТ.<br />Вивчай історію України.
             </h1>
             <p className="text-sm sm:text-[15px] text-[#d3dbe6] max-w-xl leading-relaxed">
-              Усі 32 теми програми та 6 історичних оглядів, по 24 тести з поясненнями, асоціації дат і ШІ-наставник. 10–15 хвилин щодня — і ти впевнено орієнтуєшся в історії України.
+              Усі 32 теми програми, звукові лекції, 6 історичних оглядів та по 24 тести з поясненнями. 10–15 хвилин щодня — і ти впевнено складеш НМТ.
             </p>
           </div>
 
-          <div className="relative z-10 space-y-4">
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={() => onOpenLesson(nextDailyLesson.id)}
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#d6ad62] text-[#1b2638] text-sm font-bold hover:brightness-105 transition-all min-h-[44px] whitespace-nowrap shrink-0 shadow-[0_4px_14px_rgba(0,0,0,0.2)]"
-              >
-                <span>Почати урок дня →</span>
-              </button>
-              <button
-                type="button"
-                onClick={onOpenSimulator}
-                className="inline-flex items-center gap-2 px-4 py-3 rounded-xl border border-white/25 bg-white/10 text-white text-sm font-semibold hover:bg-white/15 transition-colors min-h-[44px] whitespace-nowrap shrink-0"
-              >
-                <span>Діагностика й Пробний НМТ</span>
-              </button>
-            </div>
-
-            {/* Quick Ask AI input inside aristocratic hero */}
-            <form
-              onSubmit={handleQuickAiSubmit}
-              className="rounded-2xl border border-white/15 bg-white/[0.08] p-3 sm:p-3.5 space-y-2"
+          <div className="relative z-10 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => onOpenLesson(nextDailyLesson.id, 'notes')}
+              className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#d6ad62] text-[#1b2638] text-sm font-bold hover:brightness-105 transition-all min-h-[44px] whitespace-nowrap shrink-0 shadow-[0_4px_14px_rgba(0,0,0,0.2)]"
             >
-              <label
-                htmlFor="quick-ai-input"
-                className="block text-xs font-semibold text-[#e4c783]"
-              >
-                Швидке запитання до ШІ-репетитора
-              </label>
-              <div className="flex items-center gap-2">
-                <input
-                  id="quick-ai-input"
-                  type="text"
-                  value={quickAiInput}
-                  onChange={(e) => setQuickAiInput(e.target.value)}
-                  placeholder="Напр.: Дай асоціацію до 1569 року..."
-                  className="flex-1 min-w-0 h-11 px-3.5 rounded-xl border border-white/20 bg-[#101b2d]/70 text-sm text-white placeholder:text-[#b4bfd0] focus:outline-none focus:ring-2 focus:ring-[#d6ad62]"
-                />
-                <button
-                  type="submit"
-                  aria-label="Надіслати запитання ШІ"
-                  className="h-11 px-4 rounded-xl bg-[#d6ad62] text-[#101b2d] text-sm font-bold hover:brightness-105 transition-all inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                >
-                  <Send className="w-4 h-4" />
-                  <span className="hidden sm:inline">Запитати</span>
-                </button>
-              </div>
-            </form>
+              <span>Почати урок дня →</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenSimulator}
+              className="inline-flex items-center gap-2 px-4 py-3 rounded-xl border border-white/25 bg-white/10 text-white text-sm font-semibold hover:bg-white/15 transition-colors min-h-[44px] whitespace-nowrap shrink-0"
+            >
+              <span>Діагностика й Пробний НМТ</span>
+            </button>
           </div>
         </div>
 
@@ -182,9 +155,9 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
             <img
               src="/author-portrait.jpg"
               alt="Авторка курсу VerHist"
-              className="w-[100px] h-[130px] sm:w-[122px] sm:h-[156px] object-cover object-[center_35%] rounded-2xl border-[3px] border-white dark:border-[#2a3b58] shadow-[0_5px_18px_rgba(0,0,0,0.14)] shrink-0"
+              className="w-[96px] h-[124px] sm:w-[116px] sm:h-[148px] object-cover object-[center_35%] rounded-2xl border-[3px] border-white dark:border-[#2a3b58] shadow-[0_5px_18px_rgba(0,0,0,0.14)] shrink-0"
             />
-            <div className="min-w-0 space-y-2">
+            <div className="min-w-0 space-y-1.5">
               <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#82632c] dark:text-[#d6ad62] block">
                 Твій історичний простір
               </span>
@@ -192,106 +165,125 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
                 Вітаю у VerHist!
               </h2>
               <p className="text-[13px] text-[#718096] dark:text-[#b4bfd0] leading-relaxed">
-                Навчайся у власному темпі, відстежуй результати та знаходь теми, які варто повторити.
+                Навчайся у власному темпі та зберігай свій шлях до бажаного балу НМТ.
               </p>
+              {cloudUser ? (
+                <p className="text-xs font-semibold text-[#477b62] dark:text-[#6fd1a2] flex items-center gap-1.5 min-w-0 pt-0.5">
+                  <Cloud className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    {syncStatus === 'syncing'
+                      ? 'Синхронізація...'
+                      : cloudUser.email}
+                  </span>
+                </p>
+              ) : (
+                <p className="text-xs text-[#718096] dark:text-[#b4bfd0] pt-0.5">
+                  Увійди, щоб зберігати прогрес у хмарі.
+                </p>
+              )}
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-[#e9e1d3] dark:border-[#2a3b58]">
             <button
               type="button"
-              onClick={onOpenSimulator}
-              className="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-[#f1eadc] dark:bg-[#1e2f4a] text-[#101b2d] dark:text-[#efe7d8] text-sm font-semibold hover:brightness-95 transition-all min-h-[44px] whitespace-nowrap shrink-0"
+              onClick={onOpenAuth}
+              className="inline-flex items-center gap-1.5 justify-center px-4 py-2.5 rounded-xl bg-[#101b2d] dark:bg-[#d6ad62] text-white dark:text-[#101b2d] text-sm font-bold hover:brightness-110 transition-all min-h-[44px] whitespace-nowrap shrink-0"
             >
-              Перевірити знання
+              <Cloud className="w-4 h-4 shrink-0" />
+              <span>{cloudUser ? 'Акаунт' : 'Увійти / Реєстрація'}</span>
             </button>
             <PWAInstallButton />
           </div>
         </div>
       </section>
 
-      {/* 4 Aristocratic Stat Cards */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div className="rounded-[18px] border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] p-4 sm:p-[18px] vh-shadow">
-          <span className="text-[13px] text-[#718096] dark:text-[#b4bfd0]">Завершені уроки</span>
-          <strong className="block font-display text-[26px] sm:text-[28px] font-bold text-[#101b2d] dark:text-[#fffdf8] my-1 tabular-nums">
-            {completedCount}/{ALL_LESSONS.length}
-          </strong>
-          <span className="text-xs text-[#718096] dark:text-[#b4bfd0]">32 теми та 6 оглядів</span>
-        </div>
-
-        <div className="rounded-[18px] border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] p-4 sm:p-[18px] vh-shadow">
-          <span className="text-[13px] text-[#718096] dark:text-[#b4bfd0]">Пройдено тестів</span>
-          <strong className="block font-display text-[26px] sm:text-[28px] font-bold text-[#101b2d] dark:text-[#fffdf8] my-1 tabular-nums">
-            {profile.attempts.length}
-          </strong>
-          <span className="text-xs text-[#718096] dark:text-[#b4bfd0]">завершених спроб</span>
-        </div>
-
-        <div className="rounded-[18px] border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] p-4 sm:p-[18px] vh-shadow">
-          <span className="text-[13px] text-[#718096] dark:text-[#b4bfd0]">Засвоєно дат</span>
-          <strong className="block font-display text-[26px] sm:text-[28px] font-bold text-[#101b2d] dark:text-[#fffdf8] my-1 tabular-nums">
-            {profile.masteredMnemonics.length}/{MNEMONICS.length}
-          </strong>
-          <span className="text-xs text-[#718096] dark:text-[#b4bfd0]">в розділі асоціацій</span>
-        </div>
-
-        <div className="rounded-[18px] border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] p-4 sm:p-[18px] vh-shadow">
-          <span className="text-[13px] text-[#718096] dark:text-[#b4bfd0]">Останній тест</span>
-          <strong className="block font-display text-[26px] sm:text-[28px] font-bold text-[#82632c] dark:text-[#d6ad62] my-1 tabular-nums">
-            {lastScoreDisplay}
-          </strong>
-          <span className="text-xs text-[#718096] dark:text-[#b4bfd0] tabular-nums">
-            ціль: {profile.goalScore} б.
-          </span>
-        </div>
-      </section>
-
-      {/* Featured "Історія дня" Card */}
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <p className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-[#82632c] dark:text-[#d6ad62]">
-              Твій наступний крок
-            </p>
-            <h2 className="font-display text-2xl sm:text-[27px] font-bold text-[#101b2d] dark:text-[#fffdf8]">
-              Історія дня
-            </h2>
+      {/* Compact Combined Progress & Next Lesson Card */}
+      <section className="rounded-[22px] border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] p-5 sm:p-6 vh-shadow space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e9e1d3] dark:border-[#2a3b58] pb-3.5 text-xs sm:text-sm">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[#526075] dark:text-[#b4bfd0]">
+            <span>
+              Уроки:{' '}
+              <strong className="text-[#101b2d] dark:text-[#fffdf8] font-mono-num tabular-nums">
+                {completedCount}/{ALL_LESSONS.length}
+              </strong>
+            </span>
+            <span>·</span>
+            <span>
+              Тестів:{' '}
+              <strong className="text-[#101b2d] dark:text-[#fffdf8] font-mono-num tabular-nums">
+                {profile.attempts.length}
+              </strong>
+            </span>
+            <span>·</span>
+            <span>
+              Дати:{' '}
+              <strong className="text-[#101b2d] dark:text-[#fffdf8] font-mono-num tabular-nums">
+                {profile.masteredMnemonics.length}/{MNEMONICS.length}
+              </strong>
+            </span>
+            <span>·</span>
+            <span>
+              Останній тест:{' '}
+              <strong className="text-[#82632c] dark:text-[#d6ad62] font-mono-num tabular-nums">
+                {lastScoreDisplay}
+              </strong>
+            </span>
           </div>
-          <span className="text-xs sm:text-sm text-[#718096] dark:text-[#b4bfd0] tabular-nums">
-            Загальний прогрес: {totalCompletionPct}%
-          </span>
+
+          <button
+            type="button"
+            onClick={onOpenAnalytics}
+            className="inline-flex items-center gap-1.5 text-xs font-bold text-[#82632c] dark:text-[#d6ad62] hover:underline min-h-[34px]"
+          >
+            <BarChart3 className="w-3.5 h-3.5" />
+            <span>Детальний прогрес</span>
+          </button>
         </div>
 
-        <div className="rounded-[20px] border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] p-5 sm:p-6 vh-shadow space-y-3">
-          <div className="text-xs font-semibold text-[#82632c] dark:text-[#d6ad62]">
-            {nextDailyLesson.kind === 'topic'
-              ? `Тема ${nextDailyLesson.number}`
-              : `Огляд ${nextDailyLesson.number}`}
-            {' · '}
-            {nextDailyEra?.shortTitle}
-            {' · '}
-            <span className="font-mono-num">{nextDailyLesson.timeframe}</span>
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1.5 min-w-0 flex-1">
+            <div className="text-xs font-semibold text-[#82632c] dark:text-[#d6ad62]">
+              Наступний крок ·{' '}
+              {nextDailyLesson.kind === 'topic'
+                ? `Тема ${nextDailyLesson.number}`
+                : `Огляд ${nextDailyLesson.number}`}
+              {' · '}
+              {nextDailyEra?.shortTitle}
+              {' · '}
+              <span className="font-mono-num">{nextDailyLesson.timeframe}</span>
+            </div>
+            <h3 className="font-display text-lg sm:text-xl font-bold text-[#101b2d] dark:text-[#fffdf8] truncate">
+              {nextDailyLesson.title}
+            </h3>
+            <div className="flex items-center gap-3 pt-1">
+              <div className="h-[7px] flex-1 max-w-md rounded-full bg-[#eee8dc] dark:bg-[#1c2c44] overflow-hidden">
+                <div
+                  className="h-full vh-gold-bar transition-all duration-300"
+                  style={{ width: `${Math.max(4, totalCompletionPct)}%` }}
+                />
+              </div>
+              <span className="text-xs font-mono-num tabular-nums text-[#718096] dark:text-[#b4bfd0]">
+                {totalCompletionPct}%
+              </span>
+            </div>
           </div>
-          <h3 className="font-display text-xl sm:text-2xl font-bold text-[#101b2d] dark:text-[#fffdf8]">
-            {nextDailyLesson.title}
-          </h3>
-          <p className="text-sm text-[#526075] dark:text-[#b4bfd0] leading-relaxed max-w-3xl">
-            {nextDailyLesson.summaryLead}
-          </p>
-          <div className="h-[9px] rounded-full bg-[#eee8dc] dark:bg-[#1c2c44] overflow-hidden">
-            <div
-              className="h-full vh-gold-bar transition-all duration-300"
-              style={{ width: `${Math.max(4, totalCompletionPct)}%` }}
-            />
-          </div>
-          <div className="pt-1">
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <button
               type="button"
-              onClick={() => onOpenLesson(nextDailyLesson.id)}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#101b2d] dark:bg-[#d6ad62] text-white dark:text-[#101b2d] text-sm font-bold hover:brightness-110 transition-all min-h-[44px]"
+              onClick={() => onOpenLesson(nextDailyLesson.id, 'audio')}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fbf5e8] dark:bg-[#192840] text-[#101b2d] dark:text-[#efe7d8] text-sm font-semibold hover:border-[#d6ad62] transition-all min-h-[42px]"
             >
-              <span>Читати урок і пройти 24 питання</span>
+              <Headphones className="w-4 h-4 text-[#82632c] dark:text-[#d6ad62]" />
+              <span>Аудіо</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenLesson(nextDailyLesson.id, 'notes')}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#101b2d] dark:bg-[#d6ad62] text-white dark:text-[#101b2d] text-sm font-bold hover:brightness-110 transition-all min-h-[42px]"
+            >
+              <span>Читати урок</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
@@ -310,7 +302,7 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
             </h2>
           </div>
           <span className="text-xs sm:text-sm text-[#718096] dark:text-[#b4bfd0]">
-            Конспект · Терміни · Дати · 24 тести
+            Конспект · Аудіолекція · 24 тести
           </span>
         </div>
 
@@ -395,17 +387,19 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
               const score = profile.lessonScores[lesson.id];
               const era = ERAS.find((e) => e.id === lesson.eraId);
               return (
-                <button
+                <article
                   key={lesson.id}
-                  type="button"
-                  onClick={() => onOpenLesson(lesson.id)}
-                  className={`group text-left rounded-[18px] border p-5 transition-all flex flex-col justify-between gap-4 vh-shadow ${
+                  className={`group rounded-[18px] border p-5 transition-all flex flex-col justify-between gap-4 vh-shadow ${
                     lesson.kind === 'overview'
                       ? 'border-[#d6ad62]/80 bg-[#fbf5e8] dark:bg-[#1b283d] hover:border-[#b68a42]'
                       : 'border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] hover:border-[#d6ad62]'
                   }`}
                 >
-                  <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => onOpenLesson(lesson.id, 'notes')}
+                    className="text-left space-y-2 focus:outline-none"
+                  >
                     <div className="flex items-center justify-between gap-2 text-xs text-[#82632c] dark:text-[#d6ad62] font-semibold">
                       <span className="truncate">
                         {lesson.kind === 'topic'
@@ -429,10 +423,10 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
                     <p className="text-[13px] text-[#718096] dark:text-[#b4bfd0] line-clamp-2 leading-relaxed">
                       {lesson.summaryLead}
                     </p>
-                  </div>
+                  </button>
 
                   <div className="pt-3 border-t border-[#e9e1d3] dark:border-[#2a3b58] flex items-center justify-between gap-2 text-xs">
-                    <span className="text-[#718096] dark:text-[#b4bfd0] truncate">
+                    <span className="text-[#718096] dark:text-[#b4bfd0] truncate min-w-0">
                       {era?.shortTitle}
                       {score ? (
                         <span className="text-[#82632c] dark:text-[#d6ad62] font-semibold tabular-nums">
@@ -443,62 +437,89 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
                         ' · 24 питання'
                       )}
                     </span>
-                    <span className="inline-flex items-center gap-1 font-bold text-[#101b2d] dark:text-[#d6ad62] whitespace-nowrap shrink-0">
-                      <BookOpen className="w-3.5 h-3.5" />
-                      <span>Відкрити</span>
-                      <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-                    </span>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onOpenLesson(lesson.id, 'audio')}
+                        title="Слухати звукову лекцію"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fbf5e8] dark:bg-[#192840] font-semibold text-[#82632c] dark:text-[#d6ad62] hover:border-[#d6ad62] transition-colors whitespace-nowrap min-h-[34px]"
+                      >
+                        <Headphones className="w-3.5 h-3.5" />
+                        <span>Аудіо</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onOpenLesson(lesson.id, 'notes')}
+                        className="inline-flex items-center gap-1 font-bold text-[#101b2d] dark:text-[#d6ad62] hover:underline whitespace-nowrap min-h-[34px]"
+                      >
+                        <BookOpen className="w-3.5 h-3.5" />
+                        <span>Відкрити</span>
+                        <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                      </button>
+                    </div>
                   </div>
-                </button>
+                </article>
               );
             })}
           </div>
         )}
       </section>
 
-      {/* Video Library section preserved from original VerHist */}
-      <section className="space-y-4 pt-2">
-        <div>
-          <p className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-[#82632c] dark:text-[#d6ad62]">
-            Дивись і навчайся
-          </p>
-          <h2 className="font-display text-2xl sm:text-[27px] font-bold text-[#101b2d] dark:text-[#fffdf8]">
-            Відеотека за епохами
-          </h2>
-          <p className="mt-1 text-sm text-[#718096] dark:text-[#b4bfd0]">
-            Добірки навчальних відео на YouTube за ключовими періодами курсу НМТ.
-          </p>
+      {/* Collapsible Video Library section */}
+      <section className="rounded-[20px] border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] p-5 sm:p-6 vh-shadow space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-[#82632c] dark:text-[#d6ad62]">
+              Додатково
+            </p>
+            <h2 className="font-display text-xl sm:text-2xl font-bold text-[#101b2d] dark:text-[#fffdf8]">
+              Відеотека за епохами (6 добірок)
+            </h2>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setVideosOpen((prev) => !prev)}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fbf5e8] dark:bg-[#192840] text-xs sm:text-sm font-bold text-[#101b2d] dark:text-[#efe7d8] hover:border-[#d6ad62] transition-colors min-h-[40px]"
+          >
+            <span>{videosOpen ? 'Згорнути відео' : 'Показати добірки'}</span>
+            {videosOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+          </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {VIDEO_COLLECTIONS.map((vid) => (
-            <div
-              key={vid.title}
-              className="rounded-[18px] border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] p-5 flex flex-col justify-between gap-3 vh-shadow"
-            >
-              <div className="space-y-1.5">
-                <span className="text-xs font-semibold text-[#82632c] dark:text-[#d6ad62]">
-                  {vid.era}
-                </span>
-                <h3 className="font-display text-lg font-bold text-[#101b2d] dark:text-[#fffdf8]">
-                  {vid.title}
-                </h3>
-                <p className="text-[13px] text-[#718096] dark:text-[#b4bfd0]">
-                  Відеоогляди, карти та розбір дат за запитом «{vid.query}».
-                </p>
-              </div>
-              <a
-                href={`https://www.youtube.com/results?search_query=${encodeURIComponent(vid.query)}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-sm font-bold text-[#8b682c] dark:text-[#d6ad62] hover:underline min-h-[36px] w-fit"
+        {videosOpen && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-2 border-t border-[#e9e1d3] dark:border-[#2a3b58]">
+            {VIDEO_COLLECTIONS.map((vid) => (
+              <div
+                key={vid.title}
+                className="rounded-[16px] border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#f7f1e5]/45 dark:bg-[#0e1726] p-4 flex flex-col justify-between gap-3"
               >
-                <span>Дивитись добірку на YouTube</span>
-                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-              </a>
-            </div>
-          ))}
-        </div>
+                <div className="space-y-1">
+                  <span className="text-xs font-semibold text-[#82632c] dark:text-[#d6ad62]">
+                    {vid.era}
+                  </span>
+                  <h3 className="font-display text-base font-bold text-[#101b2d] dark:text-[#fffdf8]">
+                    {vid.title}
+                  </h3>
+                  <p className="text-xs text-[#718096] dark:text-[#b4bfd0]">
+                    Відеоогляди, карти та розбір дат за запитом «{vid.query}».
+                  </p>
+                </div>
+                <a
+                  href={`https://www.youtube.com/results?search_query=${encodeURIComponent(vid.query)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#8b682c] dark:text-[#d6ad62] hover:underline min-h-[34px] w-fit"
+                >
+                  <span>Дивитись на YouTube</span>
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                </a>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );
