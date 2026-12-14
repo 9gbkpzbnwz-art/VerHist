@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import 'dotenv/config';
 import express from 'express';
 import fs from 'fs';
@@ -5,6 +6,28 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import {
+  checkRateLimit,
+  clearSessionCookie,
+  computeNextStreak,
+  createServerSession,
+  DUMMY_PASSWORD_HASH,
+  getClientIp,
+  getSessionSecret,
+  getSupabaseAdmin,
+  hashPassword,
+  mapSupabaseSchemaError,
+  normalizeCompletedLessons,
+  normalizeUsername,
+  resolveActiveSession,
+  revokeServerSession,
+  sanitizeServerProfile,
+  setSessionCookie,
+  validatePassword,
+  validateUsername,
+  verifyCsrfRequest,
+  verifyPassword,
+} from './server/authService';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -139,8 +162,521 @@ function getGeminiErrorInfo(err: unknown): { status: number; message: string } {
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   const httpServer = http.createServer(app);
   app.use(express.json({ limit: '1mb' }));
+
+  app.post('/api/auth/register', async (req, res) => {
+    try {
+      if (!verifyCsrfRequest(req)) {
+        return res.status(403).json({ error: 'Запит відхилено перевіркою безпеки.' });
+      }
+
+      const ip = getClientIp(req);
+      const rate = checkRateLimit(`reg:ip:${ip}`, 8, 15 * 60 * 1000);
+      if (!rate.allowed) {
+        res.setHeader('Retry-After', String(rate.retryAfterSec));
+        return res.status(429).json({
+          error: `Забагато спроб реєстрації. Спробуйте ще раз через ${Math.ceil(rate.retryAfterSec / 60)} хв.`,
+        });
+      }
+
+      const {
+        username: rawUsername,
+        password,
+        confirmPassword,
+        displayName: rawDisplayName,
+        website,
+        formStartedAt,
+        initialProfile,
+      } = req.body ?? {};
+
+      // Automated bot/spam protection (honeypot + minimum fill time)
+      if (typeof website === 'string' && website.trim().length > 0) {
+        return res.status(400).json({ error: 'Реєстрацію відхилено системою захисту.' });
+      }
+      if (
+        typeof formStartedAt === 'number' &&
+        Number.isFinite(formStartedAt) &&
+        Date.now() - formStartedAt < 800
+      ) {
+        return res.status(400).json({
+          error: 'Занадто швидке надсилання форми. Перевірте дані й спробуйте ще раз.',
+        });
+      }
+
+      const username = normalizeUsername(rawUsername);
+      const usernameErr = validateUsername(username);
+      if (usernameErr) {
+        return res.status(400).json({ error: usernameErr });
+      }
+
+      const passwordErr = validatePassword(password);
+      if (passwordErr) {
+        return res.status(400).json({ error: passwordErr });
+      }
+
+      if (password !== confirmPassword) {
+        return res.status(400).json({ error: 'Паролі не збігаються.' });
+      }
+
+      const supabaseAdmin = getSupabaseAdmin();
+      const sessionSecret = getSessionSecret();
+      if (!supabaseAdmin || !sessionSecret) {
+        return res.status(503).json({
+          error:
+            'Серверну авторизацію ще не налаштовано: додайте SUPABASE_SERVICE_ROLE_KEY у налаштування середовища.',
+        });
+      }
+
+      const { data: existing, error: checkErr } = await supabaseAdmin
+        .from('student_accounts')
+        .select('id')
+        .eq('username', username)
+        .maybeSingle();
+
+      if (checkErr) {
+        console.error('Register lookup error:', checkErr);
+        return res.status(500).json({ error: mapSupabaseSchemaError(checkErr) });
+      }
+
+      if (existing) {
+        return res.status(409).json({
+          error: 'Цей логін уже зайнятий. Оберіть інший унікальний логін.',
+        });
+      }
+
+      const cleanDisplayName =
+        typeof rawDisplayName === 'string' && rawDisplayName.trim()
+          ? rawDisplayName.trim().slice(0, 60)
+          : username;
+
+      const internalEmail = `u_${crypto.randomUUID()}@login.verhist.local`;
+      const internalPassword = crypto.randomBytes(24).toString('hex');
+
+      const { data: createdAuth, error: authCreateErr } =
+        await supabaseAdmin.auth.admin.createUser({
+          email: internalEmail,
+          password: internalPassword,
+          email_confirm: true,
+          user_metadata: {
+            username,
+            display_name: cleanDisplayName,
+          },
+        });
+
+      if (authCreateErr || !createdAuth?.user?.id) {
+        console.error('Auth admin createUser error:', authCreateErr);
+        return res.status(500).json({
+          error: 'Не вдалося створити акаунт у Supabase. Спробуйте ще раз.',
+        });
+      }
+
+      const userId = createdAuth.user.id;
+      const passwordHash = await hashPassword(password);
+      const nowIso = new Date().toISOString();
+
+      const { error: insertAccErr } = await supabaseAdmin.from('student_accounts').insert({
+        id: userId,
+        username,
+        display_name: cleanDisplayName,
+        password_hash: passwordHash,
+        last_login_at: nowIso,
+      });
+
+      if (insertAccErr) {
+        console.error('student_accounts insert error:', insertAccErr);
+        await supabaseAdmin.auth.admin.deleteUser(userId).catch(() => {});
+        const status = insertAccErr.code === '23505' ? 409 : 500;
+        return res.status(status).json({ error: mapSupabaseSchemaError(insertAccErr) });
+      }
+
+      const sanitizedProfile = sanitizeServerProfile(initialProfile, cleanDisplayName);
+      sanitizedProfile.name = cleanDisplayName;
+      const completedLessons = Array.isArray(sanitizedProfile.completedLessons)
+        ? (sanitizedProfile.completedLessons as string[])
+        : [];
+      const attempts = Array.isArray(sanitizedProfile.attempts)
+        ? (sanitizedProfile.attempts as Array<{ score?: number }>)
+        : [];
+      const initialPoints =
+        completedLessons.length * 10 +
+        attempts.reduce((acc, a) => acc + (Number(a.score) || 0), 0);
+
+      await supabaseAdmin.from('learning_progress').upsert(
+        {
+          user_id: userId,
+          completed_lessons: completedLessons,
+          points: initialPoints,
+          streak: completedLessons.length > 0 || attempts.length > 0 ? 1 : 0,
+          last_study_date:
+            completedLessons.length > 0 || attempts.length > 0 ? nowIso.slice(0, 10) : null,
+          quiz_results: { verhist_v2: sanitizedProfile },
+          updated_at: nowIso,
+        },
+        { onConflict: 'user_id' },
+      );
+
+      const token = await createServerSession(supabaseAdmin, userId, username, sessionSecret);
+      setSessionCookie(req, res, token);
+
+      return res.status(201).json({
+        user: {
+          id: userId,
+          username,
+          displayName: cleanDisplayName,
+        },
+      });
+    } catch (err) {
+      console.error('Register error:', err);
+      return res.status(500).json({ error: 'Внутрішня помилка сервера під час реєстрації.' });
+    }
+  });
+
+  app.post('/api/auth/login', async (req, res) => {
+    try {
+      if (!verifyCsrfRequest(req)) {
+        return res.status(403).json({ error: 'Запит відхилено перевіркою безпеки.' });
+      }
+
+      const ip = getClientIp(req);
+      const ipRate = checkRateLimit(`login:ip:${ip}`, 20, 15 * 60 * 1000);
+      if (!ipRate.allowed) {
+        res.setHeader('Retry-After', String(ipRate.retryAfterSec));
+        return res.status(429).json({
+          error: `Забагато спроб входу. Спробуйте знову через ${Math.ceil(ipRate.retryAfterSec / 60)} хв.`,
+        });
+      }
+
+      const { username: rawUsername, password } = req.body ?? {};
+      const username = normalizeUsername(rawUsername);
+      if (!username || typeof password !== 'string' || !password) {
+        return res.status(400).json({ error: 'Вкажіть логін і пароль.' });
+      }
+
+      const userRate = checkRateLimit(`login:user:${username}`, 12, 15 * 60 * 1000);
+      if (!userRate.allowed) {
+        res.setHeader('Retry-After', String(userRate.retryAfterSec));
+        return res.status(429).json({
+          error: `Забагато спроб входу для цього логіна. Спробуйте через ${Math.ceil(userRate.retryAfterSec / 60)} хв.`,
+        });
+      }
+
+      const supabaseAdmin = getSupabaseAdmin();
+      const sessionSecret = getSessionSecret();
+      if (!supabaseAdmin || !sessionSecret) {
+        return res.status(503).json({
+          error:
+            'Серверну авторизацію ще не налаштовано: додайте SUPABASE_SERVICE_ROLE_KEY у налаштування середовища.',
+        });
+      }
+
+      const { data: account, error: lookupErr } = await supabaseAdmin
+        .from('student_accounts')
+        .select('id, username, display_name, password_hash, failed_attempts, locked_until')
+        .eq('username', username)
+        .maybeSingle();
+
+      if (lookupErr) {
+        console.error('Login lookup error:', lookupErr);
+        return res.status(500).json({ error: mapSupabaseSchemaError(lookupErr) });
+      }
+
+      if (!account) {
+        await verifyPassword(password, DUMMY_PASSWORD_HASH);
+        return res.status(401).json({ error: 'Невірний логін або пароль.' });
+      }
+
+      if (account.locked_until) {
+        const lockedUntilMs = Date.parse(String(account.locked_until));
+        if (Number.isFinite(lockedUntilMs) && lockedUntilMs > Date.now()) {
+          const minsLeft = Math.max(1, Math.ceil((lockedUntilMs - Date.now()) / 60000));
+          return res.status(429).json({
+            error: `Акаунт тимчасово заблоковано через 5 невдалих спроб. Спробуйте через ${minsLeft} хв.`,
+          });
+        }
+      }
+
+      const isValid = await verifyPassword(password, String(account.password_hash || ''));
+      if (!isValid) {
+        const previousFailed =
+          account.locked_until && Date.parse(String(account.locked_until)) <= Date.now()
+            ? 0
+            : Number(account.failed_attempts) || 0;
+        const nextFailed = previousFailed + 1;
+        const lockUntil =
+          nextFailed >= 5 ? new Date(Date.now() + 10 * 60 * 1000).toISOString() : null;
+        await supabaseAdmin
+          .from('student_accounts')
+          .update({
+            failed_attempts: nextFailed,
+            locked_until: lockUntil,
+          })
+          .eq('id', account.id);
+
+        return res.status(401).json({ error: 'Невірний логін або пароль.' });
+      }
+
+      await supabaseAdmin
+        .from('student_accounts')
+        .update({
+          failed_attempts: 0,
+          locked_until: null,
+          last_login_at: new Date().toISOString(),
+        })
+        .eq('id', account.id);
+
+      const token = await createServerSession(
+        supabaseAdmin,
+        account.id,
+        account.username,
+        sessionSecret,
+      );
+      setSessionCookie(req, res, token);
+
+      return res.json({
+        user: {
+          id: account.id,
+          username: account.username,
+          displayName: account.display_name || account.username,
+        },
+      });
+    } catch (err) {
+      console.error('Login error:', err);
+      return res.status(500).json({ error: 'Внутрішня помилка сервера під час входу.' });
+    }
+  });
+
+  app.post('/api/auth/logout', async (req, res) => {
+    if (!verifyCsrfRequest(req)) {
+      return res.status(403).json({ error: 'Запит відхилено перевіркою безпеки.' });
+    }
+
+    const supabaseAdmin = getSupabaseAdmin();
+    const sessionSecret = getSessionSecret();
+    if (supabaseAdmin && sessionSecret) {
+      await revokeServerSession(req, supabaseAdmin, sessionSecret).catch(() => {});
+    }
+
+    clearSessionCookie(req, res);
+    return res.json({ ok: true });
+  });
+
+  app.get('/api/auth/me', async (req, res) => {
+    try {
+      const supabaseAdmin = getSupabaseAdmin();
+      const sessionSecret = getSessionSecret();
+      if (!supabaseAdmin || !sessionSecret) {
+        return res.json({ user: null });
+      }
+
+      const session = await resolveActiveSession(req, supabaseAdmin, sessionSecret);
+      if (!session) {
+        return res.json({ user: null });
+      }
+
+      const { data: account, error } = await supabaseAdmin
+        .from('student_accounts')
+        .select('id, username, display_name')
+        .eq('id', session.userId)
+        .maybeSingle();
+
+      if (error) {
+        console.error('Auth me lookup error:', error);
+        return res.status(500).json({ error: mapSupabaseSchemaError(error) });
+      }
+
+      if (!account) {
+        clearSessionCookie(req, res);
+        return res.json({ user: null });
+      }
+
+      return res.json({
+        user: {
+          id: account.id,
+          username: account.username,
+          displayName: account.display_name || account.username,
+        },
+      });
+    } catch (err) {
+      console.error('Auth me error:', err);
+      return res.json({ user: null });
+    }
+  });
+
+  app.get('/api/progress', async (req, res) => {
+    try {
+      const supabaseAdmin = getSupabaseAdmin();
+      const sessionSecret = getSessionSecret();
+      if (!supabaseAdmin || !sessionSecret) {
+        return res.status(503).json({
+          error:
+            'Серверну базу даних не налаштовано: додайте SUPABASE_SERVICE_ROLE_KEY.',
+        });
+      }
+
+      const session = await resolveActiveSession(req, supabaseAdmin, sessionSecret);
+      if (!session) {
+        return res.status(401).json({ error: 'Потрібна авторизація або сесія завершилась.' });
+      }
+
+      const [{ data: account }, { data: row, error }] = await Promise.all([
+        supabaseAdmin
+          .from('student_accounts')
+          .select('display_name, username')
+          .eq('id', session.userId)
+          .maybeSingle(),
+        supabaseAdmin
+          .from('learning_progress')
+          .select('*')
+          .eq('user_id', session.userId)
+          .maybeSingle(),
+      ]);
+
+      if (error) {
+        console.error('Progress get error:', error);
+        return res.status(500).json({ error: mapSupabaseSchemaError(error) });
+      }
+
+      const fallbackName = account?.display_name || account?.username || 'Абітурієнт';
+      const rawQuizResults =
+        row?.quiz_results && typeof row.quiz_results === 'object'
+          ? (row.quiz_results as Record<string, unknown>)
+          : {};
+      const remoteV2 =
+        rawQuizResults.verhist_v2 && typeof rawQuizResults.verhist_v2 === 'object'
+          ? (rawQuizResults.verhist_v2 as Record<string, unknown>)
+          : {};
+
+      const combinedCompleted = normalizeCompletedLessons([
+        ...(Array.isArray(row?.completed_lessons) ? row.completed_lessons : []),
+        ...(Array.isArray(remoteV2.completedLessons) ? remoteV2.completedLessons : []),
+      ]);
+
+      const progress = sanitizeServerProfile(
+        {
+          ...remoteV2,
+          completedLessons: combinedCompleted,
+        },
+        fallbackName,
+      );
+
+      return res.json({
+        progress,
+        meta: {
+          points: Number(row?.points) || 0,
+          streak: Number(row?.streak) || 0,
+          lastStudyDate: row?.last_study_date ?? null,
+        },
+      });
+    } catch (err) {
+      console.error('Progress GET error:', err);
+      return res.status(500).json({ error: 'Не вдалося завантажити навчальний прогрес.' });
+    }
+  });
+
+  app.put('/api/progress', async (req, res) => {
+    try {
+      if (!verifyCsrfRequest(req)) {
+        return res.status(403).json({ error: 'Запит відхилено перевіркою безпеки.' });
+      }
+
+      const supabaseAdmin = getSupabaseAdmin();
+      const sessionSecret = getSessionSecret();
+      if (!supabaseAdmin || !sessionSecret) {
+        return res.status(503).json({
+          error:
+            'Серверну базу даних не налаштовано: додайте SUPABASE_SERVICE_ROLE_KEY.',
+        });
+      }
+
+      const session = await resolveActiveSession(req, supabaseAdmin, sessionSecret);
+      if (!session) {
+        return res.status(401).json({ error: 'Потрібна авторизація або сесія завершилась.' });
+      }
+
+      const incomingProfile = req.body?.profile;
+      if (!incomingProfile || typeof incomingProfile !== 'object') {
+        return res.status(400).json({ error: 'Некоректний формат прогресу.' });
+      }
+
+      const [{ data: account }, { data: existingRow }] = await Promise.all([
+        supabaseAdmin
+          .from('student_accounts')
+          .select('display_name, username')
+          .eq('id', session.userId)
+          .maybeSingle(),
+        supabaseAdmin
+          .from('learning_progress')
+          .select('points, streak, last_study_date, quiz_results')
+          .eq('user_id', session.userId)
+          .maybeSingle(),
+      ]);
+
+      const fallbackName = account?.display_name || account?.username || 'Абітурієнт';
+      const sanitized = sanitizeServerProfile(incomingProfile, fallbackName);
+      const completedLessons = Array.isArray(sanitized.completedLessons)
+        ? (sanitized.completedLessons as string[])
+        : [];
+      const attempts = Array.isArray(sanitized.attempts)
+        ? (sanitized.attempts as Array<{ score?: number }>)
+        : [];
+
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const computedPoints = Math.max(
+        Number(existingRow?.points) || 0,
+        completedLessons.length * 10 +
+          attempts.reduce((acc, a) => acc + (Number(a.score) || 0), 0),
+      );
+      const nextStreak = computeNextStreak(
+        Number(existingRow?.streak) || 0,
+        existingRow?.last_study_date,
+        todayStr,
+      );
+
+      const existingQuizResults =
+        existingRow?.quiz_results && typeof existingRow.quiz_results === 'object'
+          ? (existingRow.quiz_results as Record<string, unknown>)
+          : {};
+
+      const { error: upsertErr } = await supabaseAdmin.from('learning_progress').upsert(
+        {
+          user_id: session.userId,
+          completed_lessons: completedLessons,
+          points: computedPoints,
+          streak: nextStreak,
+          last_study_date: todayStr,
+          quiz_results: {
+            ...existingQuizResults,
+            verhist_v2: sanitized,
+          },
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'user_id' },
+      );
+
+      if (upsertErr) {
+        console.error('Progress PUT error:', upsertErr);
+        return res.status(500).json({ error: mapSupabaseSchemaError(upsertErr) });
+      }
+
+      if (
+        typeof sanitized.name === 'string' &&
+        sanitized.name.trim() &&
+        sanitized.name !== account?.display_name
+      ) {
+        await supabaseAdmin
+          .from('student_accounts')
+          .update({ display_name: sanitized.name.trim().slice(0, 60) })
+          .eq('id', session.userId);
+      }
+
+      return res.json({ ok: true, points: computedPoints, streak: nextStreak });
+    } catch (err) {
+      console.error('Progress PUT error:', err);
+      return res.status(500).json({ error: 'Не вдалося зберегти навчальний прогрес.' });
+    }
+  });
 
   app.post('/api/ai/chat', async (req, res) => {
     try {

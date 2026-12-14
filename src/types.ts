@@ -239,6 +239,12 @@ export interface UniversityProfile {
   programs: UniversityProgram[];
 }
 
+export interface AuthUser {
+  id: string;
+  username: string;
+  displayName: string;
+}
+
 export interface UserProfileState {
   name: string;
   avatarId: string;

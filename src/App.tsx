@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { AiTutorDrawer } from './components/AiTutorDrawer';
 import { AnalyticsView } from './components/AnalyticsView';
 import { AuthModal } from './components/AuthModal';
@@ -24,13 +24,8 @@ export default function App() {
     syncStatus,
     authMessage,
     authIsError,
-    pendingConfirmEmail,
-    passwordRecoveryMode,
     signIn,
     signUp,
-    resendConfirmation,
-    resetPassword,
-    updatePassword,
     signOut,
     syncNow,
     setName,
@@ -57,12 +52,6 @@ export default function App() {
   const [aiContext, setAiContext] = useState<AiChatContext | undefined>(undefined);
   const [pendingAiPrompt, setPendingAiPrompt] = useState<string | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
-
-  useEffect(() => {
-    if (passwordRecoveryMode) {
-      setAuthModalOpen(true);
-    }
-  }, [passwordRecoveryMode]);
 
   const selectedLesson = selectedLessonId ? getLessonById(selectedLessonId) : undefined;
 
@@ -182,6 +171,7 @@ export default function App() {
             cloudUser={cloudUser}
             syncStatus={syncStatus}
             onOpenAuth={() => setAuthModalOpen(true)}
+            onSignOut={signOut}
             onSetName={setName}
             onSetAvatarId={setAvatarId}
             onSetGoalScore={setGoalScore}
@@ -210,13 +200,8 @@ export default function App() {
         syncStatus={syncStatus}
         authMessage={authMessage}
         authIsError={authIsError}
-        pendingConfirmEmail={pendingConfirmEmail}
-        passwordRecoveryMode={passwordRecoveryMode}
         onSignIn={signIn}
         onSignUp={signUp}
-        onResendConfirmation={resendConfirmation}
-        onResetPassword={resetPassword}
-        onUpdatePassword={updatePassword}
         onSignOut={signOut}
         onSyncNow={syncNow}
       />

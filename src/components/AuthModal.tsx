@@ -1,5 +1,4 @@
-import React, { useState } from 'react';
-import type { User } from '@supabase/supabase-js';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -7,33 +6,28 @@ import {
   Eye,
   EyeOff,
   LogOut,
-  Mail,
   RefreshCw,
+  ShieldCheck,
+  UserPlus,
   X,
 } from 'lucide-react';
-import type { CloudSyncStatus, SignUpOutcome } from '../hooks/useUserProfile';
+import type { CloudSyncStatus, SignUpOutcome, SignUpParams } from '../hooks/useUserProfile';
+import type { AuthUser } from '../types';
 
 interface AuthModalProps {
   isOpen: boolean;
   onClose: () => void;
-  cloudUser: User | null;
+  cloudUser: AuthUser | null;
   syncStatus: CloudSyncStatus;
   authMessage: string;
   authIsError: boolean;
-  pendingConfirmEmail: string | null;
-  passwordRecoveryMode: boolean;
-  onSignIn: (email: string, password: string) => Promise<boolean>;
-  onSignUp: (
-    email: string,
-    password: string,
-    displayName?: string,
-  ) => Promise<SignUpOutcome>;
-  onResendConfirmation: (email: string) => Promise<boolean>;
-  onResetPassword: (email: string) => Promise<boolean>;
-  onUpdatePassword: (newPassword: string) => Promise<boolean>;
+  onSignIn: (username: string, password: string) => Promise<boolean>;
+  onSignUp: (params: SignUpParams) => Promise<SignUpOutcome>;
   onSignOut: () => Promise<void>;
   onSyncNow: () => Promise<void>;
 }
+
+const USERNAME_PATTERN = /^[a-z0-9][a-z0-9._-]{2,31}$/;
 
 export const AuthModal: React.FC<AuthModalProps> = ({
   isOpen,
@@ -42,39 +36,67 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   syncStatus,
   authMessage,
   authIsError,
-  pendingConfirmEmail,
-  passwordRecoveryMode,
   onSignIn,
   onSignUp,
-  onResendConfirmation,
-  onResetPassword,
-  onUpdatePassword,
   onSignOut,
   onSyncNow,
 }) => {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [displayName, setDisplayName] = useState('');
-  const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [website, setWebsite] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const formStartedAtRef = useRef<number>(Date.now());
+
+  useEffect(() => {
+    if (isOpen) {
+      formStartedAtRef.current = Date.now();
+      setLocalError(null);
+    }
+  }, [isOpen, mode]);
 
   if (!isOpen) return null;
 
-  const validate = () => {
-    if (!email.trim() || !password) {
-      setLocalError('Вкажи електронну пошту та пароль.');
+  const switchMode = (nextMode: 'login' | 'register') => {
+    setMode(nextMode);
+    setLocalError(null);
+    setPassword('');
+    setConfirmPassword('');
+    setShowPassword(false);
+    setShowConfirmPassword(false);
+    formStartedAtRef.current = Date.now();
+  };
+
+  const validate = (): boolean => {
+    const cleanUsername = username.trim().toLowerCase();
+    if (!cleanUsername || !password) {
+      setLocalError('Вкажи логін і пароль.');
       return false;
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      setLocalError('Вкажи коректну адресу електронної пошти.');
-      return false;
-    }
-    if (password.length < 6) {
-      setLocalError('Пароль має містити щонайменше 6 символів.');
-      return false;
+    if (mode === 'register') {
+      if (cleanUsername.length < 3 || cleanUsername.length > 32) {
+        setLocalError('Логін має містити від 3 до 32 символів.');
+        return false;
+      }
+      if (!USERNAME_PATTERN.test(cleanUsername)) {
+        setLocalError(
+          'Логін може містити лише латинські літери, цифри, крапку, підкреслення або дефіс (без пробілів).',
+        );
+        return false;
+      }
+      if (password.length < 6) {
+        setLocalError('Пароль має містити щонайменше 6 символів.');
+        return false;
+      }
+      if (password !== confirmPassword) {
+        setLocalError('Паролі не збігаються. Перевір повторне введення.');
+        return false;
+      }
     }
     setLocalError(null);
     return true;
@@ -86,55 +108,26 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setBusy(true);
     try {
       if (mode === 'login') {
-        await onSignIn(email, password);
+        const ok = await onSignIn(username.trim().toLowerCase(), password);
+        if (ok) {
+          setPassword('');
+          onClose();
+        }
       } else {
-        const outcome = await onSignUp(email, password, displayName);
-        if (outcome.alreadyExists) {
-          setMode('login');
+        const outcome = await onSignUp({
+          username: username.trim().toLowerCase(),
+          password,
+          confirmPassword,
+          displayName: displayName.trim() || undefined,
+          website,
+          formStartedAt: formStartedAtRef.current,
+        });
+        if (outcome.ok) {
+          setPassword('');
+          setConfirmPassword('');
+          onClose();
         }
       }
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleResend = async () => {
-    const targetEmail = pendingConfirmEmail || email.trim();
-    if (!targetEmail || busy) return;
-    setBusy(true);
-    try {
-      await onResendConfirmation(targetEmail);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleResetPassword = async () => {
-    if (busy) return;
-    if (!email.trim() || !email.includes('@')) {
-      setLocalError('Спершу вкажи електронну пошту вище, щоб ми надіслали посилання для зміни пароля.');
-      return;
-    }
-    setLocalError(null);
-    setBusy(true);
-    try {
-      await onResetPassword(email);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleUpdatePassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (newPassword.length < 6) {
-      setLocalError('Новий пароль має містити щонайменше 6 символів.');
-      return;
-    }
-    setLocalError(null);
-    setBusy(true);
-    try {
-      await onUpdatePassword(newPassword);
-      setNewPassword('');
     } finally {
       setBusy(false);
     }
@@ -145,6 +138,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setBusy(true);
     try {
       await onSignOut();
+      setUsername('');
+      setPassword('');
+      setConfirmPassword('');
+      setDisplayName('');
     } finally {
       setBusy(false);
     }
@@ -164,12 +161,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const displayStatus = localError ?? authMessage;
   const isSuccessStatus =
     !isError &&
-    (Boolean(pendingConfirmEmail) ||
-      displayStatus.includes('створено') ||
-      displayStatus.includes('надіслано') ||
+    (displayStatus.includes('створено') ||
       displayStatus.includes('синхронізовано') ||
-      displayStatus.includes('Вхід виконано') ||
-      displayStatus.includes('оновлено'));
+      displayStatus.includes('Вітаємо'));
 
   return (
     <div
@@ -199,49 +193,32 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </button>
         </div>
 
-        {passwordRecoveryMode ? (
-          <form onSubmit={handleUpdatePassword} className="space-y-3">
-            <p className="text-sm text-[#526075] dark:text-[#b4bfd0]">
-              Введіть новий пароль для свого акаунта VerHist:
-            </p>
-            <input
-              type="password"
-              required
-              minLength={6}
-              value={newPassword}
-              onChange={(e) => {
-                setNewPassword(e.target.value);
-                setLocalError(null);
-              }}
-              placeholder="Новий пароль (від 6 символів)"
-              className="w-full h-11 px-3.5 rounded-xl border border-[#e9e1d3] dark:border-[#2a3b58] bg-white dark:bg-[#0c1422] text-sm text-[#243044] dark:text-[#efe7d8] focus:outline-none focus:ring-2 focus:ring-[#d6ad62]"
-            />
-            <button
-              type="submit"
-              disabled={busy}
-              className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#101b2d] dark:bg-[#d6ad62] text-white dark:text-[#101b2d] text-sm font-bold"
-            >
-              {busy ? 'Збереження...' : 'Зберегти новий пароль'}
-            </button>
-          </form>
-        ) : cloudUser ? (
+        {cloudUser ? (
           <div className="rounded-xl border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#f4ecd9]/70 dark:bg-[#0e1726] p-4 space-y-3">
             <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#82632c] dark:text-[#d6ad62]">
               <Cloud className="w-4 h-4 shrink-0" />
               <span>
                 {syncStatus === 'syncing'
-                  ? 'Синхронізація з хмарою...'
+                  ? 'Синхронізація з базою...'
                   : syncStatus === 'error'
-                  ? 'Проблеми з підключенням'
-                  : 'Підключено до бази даних Supabase'}
+                  ? 'Помилка синхронізації'
+                  : 'Підключено до Supabase'}
               </span>
             </div>
-            <p className="text-sm font-semibold text-[#101b2d] dark:text-[#fffdf8] break-all">
-              {cloudUser.email}
-            </p>
+
+            <div className="space-y-0.5">
+              <p className="text-base font-bold text-[#101b2d] dark:text-[#fffdf8]">
+                {cloudUser.displayName || cloudUser.username}
+              </p>
+              <p className="text-xs font-mono-num text-[#718096] dark:text-[#b4bfd0]">
+                @{cloudUser.username}
+              </p>
+            </div>
+
             <p className="text-xs text-[#526075] dark:text-[#b4bfd0] leading-relaxed">
-              Твій прогрес, пройдені уроки, ігри, тести, профорієнтація й цитати автоматично зберігаються у хмарній базі даних.
+              Твої результати тестів НМТ, пройдені теми, досягнення, ігри й статистика автоматично зберігаються для цього акаунта.
             </p>
+
             <div className="flex flex-wrap gap-2 pt-1">
               <button
                 type="button"
@@ -249,7 +226,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 onClick={handleSyncNow}
                 className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#101b2d] dark:bg-[#d6ad62] text-white dark:text-[#101b2d] text-xs font-bold hover:brightness-110 disabled:opacity-60 min-h-[42px]"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`}
+                />
                 <span>Синхронізувати</span>
               </button>
               <button
@@ -267,17 +246,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <form onSubmit={handleSubmit} className="space-y-4">
             <div
               role="tablist"
-              aria-label="Режим входу"
+              aria-label="Режим авторизації"
               className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#f1eadc] dark:bg-[#0e1726] border border-[#e9e1d3] dark:border-[#2a3b58]"
             >
               <button
                 type="button"
                 role="tab"
                 aria-selected={mode === 'login'}
-                onClick={() => {
-                  setMode('login');
-                  setLocalError(null);
-                }}
+                onClick={() => switchMode('login')}
                 className={`min-h-[40px] rounded-lg text-sm font-bold transition-all ${
                   mode === 'login'
                     ? 'bg-[#101b2d] dark:bg-[#d6ad62] text-[#d6ad62] dark:text-[#101b2d] shadow-sm'
@@ -290,10 +266,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 type="button"
                 role="tab"
                 aria-selected={mode === 'register'}
-                onClick={() => {
-                  setMode('register');
-                  setLocalError(null);
-                }}
+                onClick={() => switchMode('register')}
                 className={`min-h-[40px] rounded-lg text-sm font-bold transition-all ${
                   mode === 'register'
                     ? 'bg-[#101b2d] dark:bg-[#d6ad62] text-[#d6ad62] dark:text-[#101b2d] shadow-sm'
@@ -304,6 +277,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </button>
             </div>
 
+            {/* Honeypot field for bot protection */}
+            <div className="sr-only" aria-hidden="true">
+              <label htmlFor="auth-website">Вебсайт</label>
+              <input
+                id="auth-website"
+                name="website"
+                type="text"
+                tabIndex={-1}
+                autoComplete="off"
+                value={website}
+                onChange={(e) => setWebsite(e.target.value)}
+              />
+            </div>
+
             <div className="space-y-3">
               {mode === 'register' && (
                 <div>
@@ -311,16 +298,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     htmlFor="authDisplayName"
                     className="block text-xs font-semibold text-[#243044] dark:text-[#e5dec9] mb-1"
                   >
-                    Твоє ім’я (необов’язково)
+                    Ім’я та прізвище (необов’язково)
                   </label>
                   <input
                     id="authDisplayName"
                     type="text"
                     autoComplete="name"
-                    maxLength={40}
+                    maxLength={60}
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder="Наприклад, Вероніка"
+                    placeholder="Наприклад, Вероніка Коваленко"
                     className="w-full h-11 px-3.5 rounded-xl border border-[#e9e1d3] dark:border-[#2a3b58] bg-white dark:bg-[#0c1422] text-sm text-[#243044] dark:text-[#efe7d8] focus:outline-none focus:ring-2 focus:ring-[#d6ad62]"
                   />
                 </div>
@@ -328,24 +315,33 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
               <div>
                 <label
-                  htmlFor="authEmail"
+                  htmlFor="authUsername"
                   className="block text-xs font-semibold text-[#243044] dark:text-[#e5dec9] mb-1"
                 >
-                  Електронна пошта
+                  {mode === 'register' ? 'Унікальний логін' : 'Логін'}
                 </label>
                 <input
-                  id="authEmail"
-                  type="email"
-                  autoComplete="email"
+                  id="authUsername"
+                  type="text"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   required
-                  value={email}
+                  maxLength={32}
+                  value={username}
                   onChange={(e) => {
-                    setEmail(e.target.value);
+                    setUsername(e.target.value);
                     setLocalError(null);
                   }}
-                  placeholder="name@example.com"
+                  placeholder="Наприклад, veronika.nmt"
                   className="w-full h-11 px-3.5 rounded-xl border border-[#e9e1d3] dark:border-[#2a3b58] bg-white dark:bg-[#0c1422] text-sm text-[#243044] dark:text-[#efe7d8] focus:outline-none focus:ring-2 focus:ring-[#d6ad62]"
                 />
+                {mode === 'register' && (
+                  <p className="mt-1 text-[11px] text-[#718096] dark:text-[#b4bfd0]">
+                    Від 3 до 32 символів: латинські літери, цифри, крапка, підкреслення або дефіс. Пошта не потрібна.
+                  </p>
+                )}
               </div>
 
               <div>
@@ -361,7 +357,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     type={showPassword ? 'text' : 'password'}
                     autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                     required
-                    minLength={6}
+                    minLength={mode === 'register' ? 6 : 1}
                     value={password}
                     onChange={(e) => {
                       setPassword(e.target.value);
@@ -381,7 +377,47 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
               </div>
 
-              {/* Prominent Status Banner */}
+              {mode === 'register' && (
+                <div>
+                  <label
+                    htmlFor="authConfirmPassword"
+                    className="block text-xs font-semibold text-[#243044] dark:text-[#e5dec9] mb-1"
+                  >
+                    Повторення пароля
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="authConfirmPassword"
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      required
+                      minLength={6}
+                      value={confirmPassword}
+                      onChange={(e) => {
+                        setConfirmPassword(e.target.value);
+                        setLocalError(null);
+                      }}
+                      placeholder="Введіть пароль ще раз"
+                      className="w-full h-11 pl-3.5 pr-11 rounded-xl border border-[#e9e1d3] dark:border-[#2a3b58] bg-white dark:bg-[#0c1422] text-sm text-[#243044] dark:text-[#efe7d8] focus:outline-none focus:ring-2 focus:ring-[#d6ad62]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPassword((prev) => !prev)}
+                      aria-label={
+                        showConfirmPassword ? 'Приховати повтор пароля' : 'Показати повтор пароля'
+                      }
+                      className="absolute right-1 top-1/2 -translate-y-1/2 w-9 h-9 inline-flex items-center justify-center rounded-lg text-[#718096] hover:text-[#101b2d] dark:hover:text-white"
+                    >
+                      {showConfirmPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div
                 role="status"
                 className={`rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed flex items-start gap-2 ${
@@ -396,43 +432,34 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 ) : isSuccessStatus ? (
                   <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-                ) : null}
+                ) : (
+                  <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-[#82632c] dark:text-[#d6ad62]" />
+                )}
                 <span>{displayStatus}</span>
               </div>
 
-              <button
-                type="submit"
-                disabled={busy}
-                className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#101b2d] dark:bg-[#d6ad62] text-white dark:text-[#101b2d] text-sm font-bold hover:brightness-110 disabled:opacity-60 transition-all shadow-sm"
-              >
-                {busy
-                  ? 'Зачекай...'
-                  : mode === 'login'
-                  ? 'Увійти в акаунт'
-                  : 'Зареєструватися'}
-              </button>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                {pendingConfirmEmail && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={handleResend}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#82632c] dark:text-[#d6ad62] hover:underline"
-                  >
-                    <Mail className="w-3.5 h-3.5" />
-                    <span>Надіслати лист підтвердження ще раз</span>
-                  </button>
-                )}
+              <div className="space-y-2 pt-1">
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#101b2d] dark:bg-[#d6ad62] text-white dark:text-[#101b2d] text-sm font-bold hover:brightness-110 disabled:opacity-60 transition-all shadow-sm"
+                >
+                  {busy
+                    ? 'Зачекай...'
+                    : mode === 'login'
+                    ? 'Увійти'
+                    : 'Зареєструватися'}
+                </button>
 
                 {mode === 'login' && (
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={handleResetPassword}
-                    className="text-xs font-semibold text-[#526075] dark:text-[#b4bfd0] hover:text-[#101b2d] dark:hover:text-[#d6ad62] hover:underline ml-auto"
+                    onClick={() => switchMode('register')}
+                    className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#f4ecd9]/60 dark:bg-[#0e1726] text-[#101b2d] dark:text-[#efe7d8] text-sm font-semibold hover:border-[#d6ad62] transition-all inline-flex items-center justify-center gap-2"
                   >
-                    Забули пароль?
+                    <UserPlus className="w-4 h-4 text-[#82632c] dark:text-[#d6ad62]" />
+                    <span>Зареєструватися</span>
                   </button>
                 )}
               </div>

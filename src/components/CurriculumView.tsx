@@ -1,5 +1,4 @@
 import React, { useMemo, useState } from 'react';
-import type { User } from '@supabase/supabase-js';
 import {
   ArrowRight,
   BarChart3,
@@ -18,11 +17,11 @@ import { MNEMONICS } from '../data/mnemonics';
 import type { CloudSyncStatus } from '../hooks/useUserProfile';
 import type { LessonViewMode } from './LessonDetailView';
 import { PWAInstallButton } from './PWAInstallButton';
-import type { UserProfileState } from '../types';
+import type { AuthUser, UserProfileState } from '../types';
 
 interface CurriculumViewProps {
   profile: UserProfileState;
-  cloudUser: User | null;
+  cloudUser: AuthUser | null;
   syncStatus: CloudSyncStatus;
   onOpenAuth: () => void;
   onOpenLesson: (lessonId: string, initialMode?: LessonViewMode) => void;
@@ -173,7 +172,7 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
                   <span className="truncate">
                     {syncStatus === 'syncing'
                       ? 'Синхронізація...'
-                      : cloudUser.email}
+                      : cloudUser.displayName || `@${cloudUser.username}`}
                   </span>
                 </p>
               ) : (

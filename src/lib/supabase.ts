@@ -5,12 +5,13 @@ const DEFAULT_SUPABASE_URL = 'https://zxmargbhuqaukzouxzuo.supabase.co';
 const DEFAULT_SUPABASE_PUBLISHABLE_KEY =
   'sb_publishable_UBBoNdOqsR2U7aff8_8ShQ_OWWne-20';
 
-const supabaseUrl =
-  (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() ||
-  DEFAULT_SUPABASE_URL;
-const supabaseKey =
-  (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() ||
-  DEFAULT_SUPABASE_PUBLISHABLE_KEY;
+const envUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || '';
+const envKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() || '';
+
+const supabaseUrl = /^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/i.test(envUrl)
+  ? envUrl.replace(/\/$/, '')
+  : DEFAULT_SUPABASE_URL;
+const supabaseKey = envKey.length >= 20 ? envKey : DEFAULT_SUPABASE_PUBLISHABLE_KEY;
 
 export const supabase = createClient(supabaseUrl, supabaseKey, {
   auth: {
