@@ -6,18 +6,35 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Headphones,
+  Landmark,
   Lightbulb,
+  Maximize2,
   MessageSquare,
   Sparkles,
   Users,
+  X,
 } from 'lucide-react';
+import { getPortraitForFigureName, type TopicFigurePortrait } from '../data/allTopicPortraits';
 import { ERAS } from '../data/eras';
 import { getLessonQuestions, reshuffleQuestionOptionsDynamic } from '../data/questionBuilder';
+import { getVisualMonumentsForLesson } from '../data/visualMonuments';
 import { AudioLecturePlayer } from './AudioLecturePlayer';
 import { QuizRunner } from './QuizRunner';
-import type { AiChatContext, LessonRecord, QuizAttemptSummary } from '../types';
+import type { AiChatContext, LessonRecord, QuizAttemptSummary, VisualMonumentCard } from '../types';
 
 export type LessonViewMode = 'notes' | 'audio' | 'quiz';
+
+function resolveFigurePortraits(name: string): TopicFigurePortrait[] {
+  const direct = getPortraitForFigureName(name);
+  if (direct) return [direct];
+  if (name.includes(' та ')) {
+    return name
+      .split(' та ')
+      .map((part) => getPortraitForFigureName(part.trim()))
+      .filter((item): item is TopicFigurePortrait => Boolean(item));
+  }
+  return [];
+}
 
 interface LessonDetailViewProps {
   lesson: LessonRecord;
@@ -26,7 +43,7 @@ interface LessonDetailViewProps {
   isCompleted: boolean;
   bestScore?: { best: number; total: number };
   onBack: () => void;
-  onToggleComplete: (lessonId: string) => void;
+  onToggleComplete: (lessonId: string, lessonTitle?: string) => void;
   onRecordAttempt: (summary: QuizAttemptSummary) => void;
   onAskAi: (prompt: string, context?: AiChatContext) => void;
 }
@@ -44,12 +61,15 @@ export const LessonDetailView: React.FC<LessonDetailViewProps> = ({
 }) => {
   const [activeMode, setActiveMode] = useState<LessonViewMode>(initialMode);
   const [quizSeed, setQuizSeed] = useState(0);
+  const [zoomedCard, setZoomedCard] = useState<VisualMonumentCard | null>(null);
 
   useEffect(() => {
     setActiveMode(initialMode);
+    setZoomedCard(null);
   }, [lesson.id, initialMode]);
 
   const era = ERAS.find((e) => e.id === lesson.eraId);
+  const visualMonuments = useMemo(() => getVisualMonumentsForLesson(lesson.id), [lesson.id]);
 
   const questions = useMemo(() => {
     const base = getLessonQuestions(lesson.id);
@@ -87,7 +107,7 @@ export const LessonDetailView: React.FC<LessonDetailViewProps> = ({
 
           <button
             type="button"
-            onClick={() => onToggleComplete(lesson.id)}
+            onClick={() => onToggleComplete(lesson.id, lesson.title)}
             className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-semibold transition-colors min-h-[44px] whitespace-nowrap shrink-0 ${
               isCompleted
                 ? 'border-[#477b62]/60 bg-[#e8f0e9] dark:bg-[#173326] text-[#2e5a44] dark:text-[#86d8af]'
@@ -171,22 +191,23 @@ export const LessonDetailView: React.FC<LessonDetailViewProps> = ({
         </div>
       </div>
 
-      {activeMode === 'quiz' ? (
-        <QuizRunner
-          mode="lesson"
-          title={lesson.title}
-          subtitle={`${lesson.kind === 'topic' ? `Тема ${lesson.number}` : `Огляд ${lesson.number}`} · 7 форматів`}
-          questions={questions}
-          lessonId={lesson.id}
-          onComplete={onRecordAttempt}
-          onRestart={() => setQuizSeed((s) => s + 1)}
-          onExit={() => setActiveMode('notes')}
-          onAskAi={onAskAi}
-        />
-      ) : activeMode === 'audio' ? (
-        <AudioLecturePlayer lesson={lesson} autoPlayOnMount={autoPlayAudio} />
-      ) : (
-        <div className="space-y-8">
+      <div key={activeMode} className="vh-panel-open">
+        {activeMode === 'quiz' ? (
+          <QuizRunner
+            mode="lesson"
+            title={lesson.title}
+            subtitle={`${lesson.kind === 'topic' ? `Тема ${lesson.number}` : `Огляд ${lesson.number}`} · 7 форматів`}
+            questions={questions}
+            lessonId={lesson.id}
+            onComplete={onRecordAttempt}
+            onRestart={() => setQuizSeed((s) => s + 1)}
+            onExit={() => setActiveMode('notes')}
+            onAskAi={onAskAi}
+          />
+        ) : activeMode === 'audio' ? (
+          <AudioLecturePlayer lesson={lesson} autoPlayOnMount={autoPlayAudio} />
+        ) : (
+          <div className="space-y-8">
           {/* Quick Audio Lecture Callout Banner */}
           <div className="rounded-[20px] border border-[#d6ad62]/70 bg-[#fbf5e8] dark:bg-[#192840] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 vh-shadow">
             <div className="flex items-start gap-3">
@@ -331,24 +352,150 @@ export const LessonDetailView: React.FC<LessonDetailViewProps> = ({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {lesson.figures.map((fig, idx) => (
-                <div
-                  key={idx}
-                  className="rounded-xl border border-[#e9e1d3] dark:border-[#2a3b58] p-4 bg-[#f7f1e5]/55 dark:bg-[#0e1726] space-y-1.5"
-                >
-                  <h3 className="font-display text-base font-bold text-[#101b2d] dark:text-[#fffdf8]">
-                    {fig.name}
-                  </h3>
-                  <p className="text-xs font-semibold text-[#82632c] dark:text-[#d6ad62]">
-                    {fig.role}
-                  </p>
-                  <p className="text-sm text-[#243044] dark:text-[#e5dec9] leading-relaxed">
-                    {fig.achievement}
-                  </p>
-                </div>
-              ))}
+              {lesson.figures.map((fig, idx) => {
+                const portraits = resolveFigurePortraits(fig.name);
+                return (
+                  <div
+                    key={idx}
+                    className="rounded-xl border border-[#e9e1d3] dark:border-[#2a3b58] p-4 bg-[#f7f1e5]/55 dark:bg-[#0e1726] flex items-start gap-3.5"
+                  >
+                    {portraits.length > 0 && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {portraits.map((portrait) => (
+                          <button
+                            key={portrait.id}
+                            type="button"
+                            onClick={() =>
+                              setZoomedCard({
+                                id: portrait.id,
+                                lessonIds: portrait.linkedLessonIds,
+                                eraId: portrait.eraId,
+                                kind: 'portrait',
+                                title: portrait.name,
+                                period: portrait.timeframe,
+                                authorOrArchitect: portrait.role,
+                                location: portrait.topicNumbers.map((n) => `Тема ${n}`).join(', '),
+                                memoryCues: [portrait.achievement],
+                                imageUrl: portrait.imageUrl,
+                                authenticityLabel: portrait.authenticityLabel,
+                                authenticityNote: portrait.authenticityNote,
+                                sourceLabel: `Програма НМТ · ${portrait.wikiPageTitle}`,
+                              })
+                            }
+                            title={`${portrait.name} (${portrait.authenticityLabel}) — збільшити`}
+                            aria-label={`Збільшити портрет: ${portrait.name}`}
+                            className="group relative w-16 h-20 sm:w-[72px] sm:h-24 rounded-lg overflow-hidden border border-[#d6ad62]/70 bg-[#101b2d]/10 focus:outline-none focus:ring-2 focus:ring-[#d6ad62] shrink-0"
+                          >
+                            <img
+                              src={portrait.imageUrl}
+                              alt={portrait.name}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
+                            />
+                            <span className="absolute bottom-1 right-1 w-5 h-5 rounded bg-[#101b2d]/80 text-white flex items-center justify-center opacity-80 group-hover:opacity-100">
+                              <Maximize2 className="w-3 h-3 text-[#d6ad62]" />
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <h3 className="font-display text-base font-bold text-[#101b2d] dark:text-[#fffdf8]">
+                        {fig.name}
+                      </h3>
+                      <p className="text-xs font-semibold text-[#82632c] dark:text-[#d6ad62]">
+                        {fig.role}
+                        {portraits[0] && ` · ${portraits[0].authenticityLabel}`}
+                      </p>
+                      <p className="text-sm text-[#243044] dark:text-[#e5dec9] leading-relaxed">
+                        {fig.achievement}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </section>
+
+          {/* Visual Memorization Gallery for NMT Monuments, Maps & Portraits */}
+          {visualMonuments.length > 0 && (
+            <section className="rounded-[20px] border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] p-5 sm:p-6 space-y-4 vh-shadow">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#e9e1d3] dark:border-[#2a3b58]">
+                <h2 className="font-display text-lg font-bold text-[#101b2d] dark:text-[#fffdf8] flex items-center gap-2">
+                  <Landmark className="w-5 h-5 text-[#82632c] dark:text-[#d6ad62]" />
+                  <span>Візуальні пам’ятки, карти й портрети для НМТ</span>
+                </h2>
+                <span className="text-xs text-[#718096] dark:text-[#b4bfd0] tabular-nums">
+                  {visualMonuments.length} об’єктів · натисніть для збільшення
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                {visualMonuments.map((card) => (
+                  <article
+                    key={card.id}
+                    className="rounded-2xl border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#f7f1e5]/45 dark:bg-[#0e1726] overflow-hidden flex flex-col justify-between"
+                  >
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => setZoomedCard(card)}
+                        className={`group relative w-full overflow-hidden border-b border-[#e9e1d3] dark:border-[#2a3b58] block focus:outline-none focus:ring-2 focus:ring-[#d6ad62] ${
+                          card.kind === 'map'
+                            ? 'bg-[#f4ecd9] dark:bg-[#0b1320] p-2'
+                            : 'bg-[#0b1320]/5'
+                        }`}
+                        aria-label={`Збільшити: ${card.title}`}
+                      >
+                        <img
+                          src={card.imageUrl}
+                          alt={card.title}
+                          referrerPolicy="no-referrer"
+                          className={`w-full h-52 transition-transform duration-300 group-hover:scale-[1.03] ${
+                            card.kind === 'map'
+                              ? 'object-contain'
+                              : card.kind === 'portrait'
+                              ? 'object-cover object-top'
+                              : 'object-cover'
+                          }`}
+                        />
+                        <span className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#101b2d]/85 text-white text-[11px] font-semibold">
+                          <Maximize2 className="w-3 h-3 text-[#d6ad62]" />
+                          <span>Збільшити</span>
+                        </span>
+                      </button>
+
+                      <div className="p-4 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-[#82632c] dark:text-[#d6ad62]">
+                          <span>{card.period}</span>
+                          <span>{card.authenticityLabel}</span>
+                        </div>
+                        <h3 className="font-display text-base font-bold text-[#101b2d] dark:text-[#fffdf8]">
+                          {card.title}
+                        </h3>
+                        <p className="text-xs text-[#718096] dark:text-[#b4bfd0]">
+                          {card.authorOrArchitect} · {card.location}
+                        </p>
+                        <ul className="space-y-1.5 text-xs text-[#243044] dark:text-[#e5dec9] pt-1">
+                          {card.memoryCues.map((cue, idx) => (
+                            <li key={idx} className="flex items-start gap-2 leading-relaxed">
+                              <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-[#b68a42] dark:bg-[#d6ad62] shrink-0" />
+                              <span>{cue}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+
+                    <div className="px-4 py-2.5 border-t border-[#e9e1d3] dark:border-[#2a3b58] text-[11px] text-[#718096] dark:text-[#98a6ba]">
+                      {card.authenticityNote}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </section>
+          )}
 
           {/* NMT Advice Callout (parchment gold surface) */}
           <section className="rounded-[20px] border border-[#d6ad62] bg-[#f4ecd9] dark:bg-[#1b2b44] p-5 sm:p-6 space-y-2 vh-shadow">
@@ -382,6 +529,64 @@ export const LessonDetailView: React.FC<LessonDetailViewProps> = ({
               <ClipboardCheck className="w-4 h-4" />
               <span>Розпочати тест (24 питання)</span>
             </button>
+          </div>
+        </div>
+      )}
+      </div>
+
+      {/* Zoom Lightbox for Lesson Visuals */}
+      {zoomedCard && (
+        <div
+          className="fixed inset-0 z-50 bg-[#0b1320]/85 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={zoomedCard.title}
+          onClick={() => setZoomedCard(null)}
+        >
+          <div
+            className="vh-modal-pop max-w-4xl w-full rounded-2xl border border-[#d6ad62]/70 bg-[#fffdf8] dark:bg-[#131f33] p-4 sm:p-6 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#82632c] dark:text-[#d6ad62]">
+                  {zoomedCard.period} · {zoomedCard.authenticityLabel}
+                </p>
+                <h2 className="font-display text-lg sm:text-xl font-bold text-[#101b2d] dark:text-[#fffdf8] mt-0.5">
+                  {zoomedCard.title}
+                </h2>
+                <p className="text-xs text-[#718096] dark:text-[#b4bfd0] mt-0.5">
+                  {zoomedCard.authorOrArchitect} · {zoomedCard.location}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setZoomedCard(null)}
+                aria-label="Закрити збільшене зображення"
+                className="w-9 h-9 rounded-lg border border-[#e9e1d3] dark:border-[#2a3b58] flex items-center justify-center text-[#101b2d] dark:text-[#efe7d8] hover:border-[#d6ad62] shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="rounded-xl overflow-hidden border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#f4ecd9]/60 dark:bg-[#0b1320] flex items-center justify-center p-2">
+              <img
+                src={zoomedCard.imageUrl}
+                alt={zoomedCard.title}
+                referrerPolicy="no-referrer"
+                className="max-h-[65vh] w-auto max-w-full object-contain rounded-lg"
+              />
+            </div>
+            <ul className="space-y-1.5 text-xs sm:text-sm text-[#243044] dark:text-[#e5dec9]">
+              {zoomedCard.memoryCues.map((cue, idx) => (
+                <li key={idx} className="flex items-start gap-2">
+                  <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-[#b68a42] dark:bg-[#d6ad62] shrink-0" />
+                  <span>{cue}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="text-[11px] text-[#718096] dark:text-[#b4bfd0] border-t border-[#e9e1d3] dark:border-[#2a3b58] pt-2">
+              {zoomedCard.authenticityNote} Джерело: {zoomedCard.sourceLabel}
+            </p>
           </div>
         </div>
       )}

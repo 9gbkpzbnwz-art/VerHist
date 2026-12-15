@@ -388,12 +388,12 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-[#08111d]/75 backdrop-blur-sm"
+      className="vh-backdrop-fade fixed inset-0 z-50 flex justify-end bg-[#08111d]/75 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-labelledby="ai-tutor-title"
     >
-      <div className="w-full max-w-lg h-full bg-[#fffdf8] dark:bg-[#101b2d] border-l border-[#e9e1d3] dark:border-[#2a3b58] flex flex-col shadow-2xl">
+      <div className="vh-drawer-right w-full max-w-lg h-full bg-[#fffdf8] dark:bg-[#101b2d] border-l border-[#e9e1d3] dark:border-[#2a3b58] flex flex-col shadow-2xl">
         {/* Header */}
         <div className="px-5 py-4 bg-[#101b2d] text-white border-b border-[#d6ad62]/25 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">

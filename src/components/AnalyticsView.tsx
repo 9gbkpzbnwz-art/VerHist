@@ -316,6 +316,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
                           ? 'Пробний НМТ'
                           : attempt.mode === 'diagnostic'
                           ? 'Діагностика'
+                          : attempt.mode === 'atlas'
+                          ? 'Історичний атлас'
                           : 'Урок'}
                       </td>
                       <td className="py-3 pr-4 tabular-nums font-bold text-[#101b2d] dark:text-[#fffdf8] whitespace-nowrap">

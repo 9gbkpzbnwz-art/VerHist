@@ -207,6 +207,55 @@ export async function loadAndMergeCloudProgress(
     ]),
   );
 
+  const mergedFavoriteLibrary = Array.from(
+    new Set([
+      ...(Array.isArray(localProfile.favoriteLibraryIds)
+        ? localProfile.favoriteLibraryIds
+        : []),
+      ...(Array.isArray(remoteV2.favoriteLibraryIds)
+        ? remoteV2.favoriteLibraryIds
+        : []),
+    ]),
+  );
+
+  const mergedAtlasCompleted = Array.from(
+    new Set([
+      ...(Array.isArray(localProfile.atlasCompletedIds)
+        ? localProfile.atlasCompletedIds
+        : []),
+      ...(Array.isArray(remoteV2.atlasCompletedIds)
+        ? remoteV2.atlasCompletedIds
+        : []),
+    ]),
+  );
+
+  const mergedAtlasQuizBest =
+    localProfile.atlasQuizBest && remoteV2.atlasQuizBest
+      ? localProfile.atlasQuizBest.score >= remoteV2.atlasQuizBest.score
+        ? localProfile.atlasQuizBest
+        : remoteV2.atlasQuizBest
+      : localProfile.atlasQuizBest ?? remoteV2.atlasQuizBest;
+
+  const mergedStudyDates = Array.from(
+    new Set([
+      ...(Array.isArray(localProfile.studyDates) ? localProfile.studyDates : []),
+      ...(Array.isArray(remoteV2.studyDates) ? remoteV2.studyDates : []),
+    ]),
+  ).sort();
+
+  const mergedActivityMap = new Map<string, UserProfileState['activityLog'][number]>();
+  for (const act of [
+    ...(Array.isArray(localProfile.activityLog) ? localProfile.activityLog : []),
+    ...(Array.isArray(remoteV2.activityLog) ? remoteV2.activityLog : []),
+  ]) {
+    if (act && act.id) {
+      mergedActivityMap.set(act.id, act);
+    }
+  }
+  const mergedActivityLog = Array.from(mergedActivityMap.values())
+    .sort((a, b) => String(b.at).localeCompare(String(a.at)))
+    .slice(0, 60);
+
   const mergedProfile: UserProfileState = {
     name:
       localProfile.name !== 'Абітурієнт'
@@ -229,6 +278,11 @@ export async function loadAndMergeCloudProgress(
     seenDiagnosticIds: mergedSeenDiagnostic,
     favoriteQuoteIds: mergedFavoriteQuotes,
     favoriteUniversityIds: mergedFavoriteUniversities,
+    favoriteLibraryIds: mergedFavoriteLibrary,
+    atlasCompletedIds: mergedAtlasCompleted,
+    atlasQuizBest: mergedAtlasQuizBest,
+    studyDates: mergedStudyDates,
+    activityLog: mergedActivityLog,
     latestMood: mergedMood,
     careerResult: mergedCareerResult,
     gameStats: mergedGameStats,

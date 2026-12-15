@@ -4,12 +4,21 @@ import type {
   AuthUser,
   CareerTestResult,
   GameStats,
+  LearningActivityItem,
   QuizAttemptSummary,
   UserProfileState,
 } from '../types';
 
 const STORAGE_KEY = 'verhist_profile_v1';
 const THEME_EXPLICIT_KEY = 'verhist_theme_v2_set';
+
+function getTodayLocalDate(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
 
 const DEFAULT_STATE: UserProfileState = {
   name: 'Абітурієнт',
@@ -22,13 +31,51 @@ const DEFAULT_STATE: UserProfileState = {
   seenDiagnosticIds: [],
   favoriteQuoteIds: [],
   favoriteUniversityIds: [],
+  favoriteLibraryIds: [],
+  atlasCompletedIds: [],
+  studyDates: [],
+  activityLog: [],
   theme: 'dark',
 };
+
+function sanitizeActivityLog(raw: unknown): LearningActivityItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .slice(0, 50)
+    .filter((item): item is LearningActivityItem => {
+      if (!item || typeof item !== 'object') return false;
+      const r = item as Record<string, unknown>;
+      return typeof r.id === 'string' && typeof r.title === 'string' && typeof r.at === 'string';
+    })
+    .map((item) => ({
+      id: item.id,
+      type:
+        item.type === 'quiz' ||
+        item.type === 'atlas' ||
+        item.type === 'mnemonic' ||
+        item.type === 'game'
+          ? item.type
+          : 'lesson',
+      title: item.title,
+      detail: typeof item.detail === 'string' ? item.detail : undefined,
+      at: item.at,
+    }));
+}
 
 function sanitizeProfileState(raw: Partial<UserProfileState>): UserProfileState {
   const validAvatar = PROFILE_AVATARS.some((a) => a.id === raw.avatarId)
     ? (raw.avatarId as string)
     : 'shevchenko';
+
+  const rawStudyDates = Array.isArray(raw.studyDates)
+    ? Array.from(
+        new Set(
+          raw.studyDates
+            .map((d) => String(d || '').trim())
+            .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)),
+        ),
+      ).sort()
+    : [];
 
   return {
     ...DEFAULT_STATE,
@@ -45,6 +92,17 @@ function sanitizeProfileState(raw: Partial<UserProfileState>): UserProfileState 
     favoriteUniversityIds: Array.isArray(raw.favoriteUniversityIds)
       ? raw.favoriteUniversityIds
       : [],
+    favoriteLibraryIds: Array.isArray(raw.favoriteLibraryIds) ? raw.favoriteLibraryIds : [],
+    atlasCompletedIds: Array.isArray(raw.atlasCompletedIds) ? raw.atlasCompletedIds : [],
+    atlasQuizBest:
+      raw.atlasQuizBest &&
+      typeof raw.atlasQuizBest === 'object' &&
+      typeof raw.atlasQuizBest.score === 'number' &&
+      typeof raw.atlasQuizBest.total === 'number'
+        ? raw.atlasQuizBest
+        : undefined,
+    studyDates: rawStudyDates,
+    activityLog: sanitizeActivityLog(raw.activityLog),
     latestMood:
       raw.latestMood && typeof raw.latestMood.moodId === 'string' ? raw.latestMood : undefined,
     careerResult:
@@ -488,14 +546,44 @@ export function useUserProfile() {
     });
   }, []);
 
-  const toggleLessonCompleted = useCallback((lessonId: string) => {
+  const appendStudyAndActivity = (
+    prev: UserProfileState,
+    entry?: Omit<LearningActivityItem, 'id' | 'at'>,
+  ): { studyDates: string[]; activityLog: LearningActivityItem[] } => {
+    const today = getTodayLocalDate();
+    const nextStudyDates = prev.studyDates.includes(today)
+      ? prev.studyDates
+      : [...prev.studyDates, today].slice(-180);
+    if (!entry) {
+      return { studyDates: nextStudyDates, activityLog: prev.activityLog };
+    }
+    const nextEntry: LearningActivityItem = {
+      id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      ...entry,
+      at: new Date().toISOString(),
+    };
+    return {
+      studyDates: nextStudyDates,
+      activityLog: [nextEntry, ...prev.activityLog].slice(0, 50),
+    };
+  };
+
+  const toggleLessonCompleted = useCallback((lessonId: string, lessonTitle?: string) => {
     setProfile((prev) => {
       const exists = prev.completedLessons.includes(lessonId);
+      const nextCompleted = exists
+        ? prev.completedLessons.filter((id) => id !== lessonId)
+        : [...prev.completedLessons, lessonId];
+      const activity = exists
+        ? { studyDates: prev.studyDates, activityLog: prev.activityLog }
+        : appendStudyAndActivity(prev, {
+            type: 'lesson',
+            title: lessonTitle ? `Вивчено тему: ${lessonTitle}` : `Завершено урок (${lessonId})`,
+          });
       return {
         ...prev,
-        completedLessons: exists
-          ? prev.completedLessons.filter((id) => id !== lessonId)
-          : [...prev.completedLessons, lessonId],
+        completedLessons: nextCompleted,
+        ...activity,
       };
     });
   }, []);
@@ -520,11 +608,33 @@ export function useUserProfile() {
         };
       }
 
+      const pct = Math.round((attempt.score / Math.max(1, attempt.total)) * 100);
+      const activity = appendStudyAndActivity(prev, {
+        type: attempt.mode === 'atlas' ? 'atlas' : 'quiz',
+        title: attempt.title,
+        detail: `${attempt.score}/${attempt.total} (${pct}%)${
+          attempt.nmtScaleScore ? ` · ${attempt.nmtScaleScore} б. НМТ` : ''
+        }`,
+      });
+
+      const nextAtlasBest =
+        attempt.mode === 'atlas'
+          ? !prev.atlasQuizBest || attempt.score >= prev.atlasQuizBest.score
+            ? {
+                score: attempt.score,
+                total: attempt.total,
+                lastUpdated: attempt.completedAt,
+              }
+            : prev.atlasQuizBest
+          : prev.atlasQuizBest;
+
       return {
         ...prev,
         completedLessons: nextCompleted,
         lessonScores: nextLessonScores,
         attempts: [attempt, ...prev.attempts].slice(0, 40),
+        atlasQuizBest: nextAtlasBest,
+        ...activity,
       };
     });
   }, []);
@@ -541,11 +651,19 @@ export function useUserProfile() {
   const toggleMnemonicMastered = useCallback((mnemonicId: string) => {
     setProfile((prev) => {
       const exists = prev.masteredMnemonics.includes(mnemonicId);
+      const nextMastered = exists
+        ? prev.masteredMnemonics.filter((id) => id !== mnemonicId)
+        : [...prev.masteredMnemonics, mnemonicId];
+      const activity = exists
+        ? { studyDates: prev.studyDates, activityLog: prev.activityLog }
+        : appendStudyAndActivity(prev, {
+            type: 'mnemonic',
+            title: 'Закріплено історичну дату в асоціаціях',
+          });
       return {
         ...prev,
-        masteredMnemonics: exists
-          ? prev.masteredMnemonics.filter((id) => id !== mnemonicId)
-          : [...prev.masteredMnemonics, mnemonicId],
+        masteredMnemonics: nextMastered,
+        ...activity,
       };
     });
   }, []);
@@ -576,6 +694,36 @@ export function useUserProfile() {
     });
   }, []);
 
+  const toggleFavoriteLibrary = useCallback((entryId: string) => {
+    setProfile((prev) => {
+      const current = prev.favoriteLibraryIds ?? [];
+      const exists = current.includes(entryId);
+      return {
+        ...prev,
+        favoriteLibraryIds: exists
+          ? current.filter((id) => id !== entryId)
+          : [...current, entryId],
+      };
+    });
+  }, []);
+
+  const recordAtlasTaskCompleted = useCallback((taskId: string, mapTitle: string) => {
+    setProfile((prev) => {
+      const current = prev.atlasCompletedIds ?? [];
+      const already = current.includes(taskId);
+      const activity = appendStudyAndActivity(prev, {
+        type: 'atlas',
+        title: `Атлас: ${mapTitle}`,
+        detail: 'Виконано картографічне завдання',
+      });
+      return {
+        ...prev,
+        atlasCompletedIds: already ? current : [...current, taskId],
+        ...activity,
+      };
+    });
+  }, []);
+
   const setLatestMood = useCallback((moodId: string) => {
     setProfile((prev) => ({
       ...prev,
@@ -602,6 +750,11 @@ export function useUserProfile() {
         bestBlitzScore: 0,
         gamesPlayed: 0,
       };
+      const activity = appendStudyAndActivity(prev, {
+        type: 'game',
+        title: 'Історична гра завершена',
+        detail: `Зіграно партій: ${cur.gamesPlayed + 1}`,
+      });
       return {
         ...prev,
         gameStats: {
@@ -611,6 +764,7 @@ export function useUserProfile() {
           bestBlitzScore: Math.max(cur.bestBlitzScore, patch.bestBlitzScore ?? 0),
           gamesPlayed: cur.gamesPlayed + 1,
         },
+        ...activity,
       };
     });
   }, []);
@@ -648,6 +802,8 @@ export function useUserProfile() {
     toggleMnemonicMastered,
     toggleFavoriteQuote,
     toggleFavoriteUniversity,
+    toggleFavoriteLibrary,
+    recordAtlasTaskCompleted,
     setLatestMood,
     saveCareerResult,
     recordGameResult,

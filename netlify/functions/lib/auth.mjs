@@ -415,6 +415,37 @@ export function sanitizeServerProfile(rawInput, fallbackName = 'Абітуріє
         )
       : [];
 
+  const studyDates = Array.isArray(raw.studyDates)
+    ? Array.from(
+        new Set(
+          raw.studyDates
+            .slice(-200)
+            .map((d) => String(d || '').trim())
+            .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)),
+        ),
+      ).sort()
+    : [];
+
+  const activityLog = Array.isArray(raw.activityLog)
+    ? raw.activityLog
+        .slice(0, 50)
+        .filter((item) => item && typeof item === 'object')
+        .map((item) => ({
+          id: String(item.id || '').slice(0, 80),
+          type:
+            item.type === 'quiz' ||
+            item.type === 'atlas' ||
+            item.type === 'mnemonic' ||
+            item.type === 'game'
+              ? item.type
+              : 'lesson',
+          title: String(item.title || '').slice(0, 160),
+          detail: typeof item.detail === 'string' ? item.detail.slice(0, 120) : undefined,
+          at: typeof item.at === 'string' ? item.at.slice(0, 40) : new Date().toISOString(),
+        }))
+        .filter((it) => Boolean(it.id && it.title))
+    : [];
+
   const rawGameStats = raw.gameStats && typeof raw.gameStats === 'object' ? raw.gameStats : null;
   const cleanName =
     typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, 60) : fallbackName;
@@ -436,8 +467,25 @@ export function sanitizeServerProfile(rawInput, fallbackName = 'Абітуріє
     seenDiagnosticIds: stringList(raw.seenDiagnosticIds, 400),
     favoriteQuoteIds: stringList(raw.favoriteQuoteIds, 200),
     favoriteUniversityIds: stringList(raw.favoriteUniversityIds, 100),
+    favoriteLibraryIds: stringList(raw.favoriteLibraryIds, 300),
+    atlasCompletedIds: stringList(raw.atlasCompletedIds, 200),
+    studyDates,
+    activityLog,
     theme: raw.theme === 'light' ? 'light' : 'dark',
   };
+
+  if (raw.atlasQuizBest && typeof raw.atlasQuizBest === 'object') {
+    const total = Math.max(1, Math.min(200, Math.round(Number(raw.atlasQuizBest.total) || 1)));
+    const score = Math.max(0, Math.min(total, Math.round(Number(raw.atlasQuizBest.score) || 0)));
+    result.atlasQuizBest = {
+      score,
+      total,
+      lastUpdated:
+        typeof raw.atlasQuizBest.lastUpdated === 'string'
+          ? raw.atlasQuizBest.lastUpdated.slice(0, 40)
+          : new Date().toISOString(),
+    };
+  }
 
   if (
     raw.latestMood &&

@@ -167,7 +167,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#08111d]/80 backdrop-blur-sm p-4 overflow-y-auto"
+      className="vh-backdrop-fade fixed inset-0 z-50 flex items-center justify-center bg-[#08111d]/80 backdrop-blur-sm p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
@@ -175,7 +175,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-[440px] rounded-[22px] border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] p-5 sm:p-6 shadow-2xl space-y-4 my-auto">
+      <div className="vh-modal-pop w-full max-w-[440px] rounded-[22px] border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] p-5 sm:p-6 shadow-2xl space-y-4 my-auto">
         <div className="flex items-center justify-between gap-3">
           <h2
             id="auth-modal-title"

@@ -420,7 +420,10 @@ export function sanitizeServerProfile(rawInput: unknown, fallbackName = 'Абі�
           const a = item as Record<string, unknown>;
           const total = Math.max(1, Math.min(200, Math.round(Number(a.total) || 1)));
           const score = Math.max(0, Math.min(total, Math.round(Number(a.score) || 0)));
-          const mode = a.mode === 'nmt' || a.mode === 'diagnostic' ? a.mode : 'lesson';
+          const mode =
+            a.mode === 'nmt' || a.mode === 'diagnostic' || a.mode === 'atlas'
+              ? a.mode
+              : 'lesson';
           const out: Record<string, unknown> = {
             id: String(a.id || '').slice(0, 80),
             mode,
@@ -458,6 +461,38 @@ export function sanitizeServerProfile(rawInput: unknown, fallbackName = 'Абі�
       ? Array.from(new Set(val.slice(0, max).map((x) => String(x || '').trim().slice(0, 80)).filter(Boolean)))
       : [];
 
+  const studyDates = Array.isArray(raw.studyDates)
+    ? Array.from(
+        new Set(
+          raw.studyDates
+            .slice(-200)
+            .map((d) => String(d || '').trim())
+            .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)),
+        ),
+      ).sort()
+    : [];
+
+  const activityLog = Array.isArray(raw.activityLog)
+    ? raw.activityLog
+        .slice(0, 50)
+        .filter((item) => item && typeof item === 'object')
+        .map((item) => {
+          const it = item as Record<string, unknown>;
+          const type =
+            it.type === 'quiz' || it.type === 'atlas' || it.type === 'mnemonic' || it.type === 'game'
+              ? it.type
+              : 'lesson';
+          return {
+            id: String(it.id || '').slice(0, 80),
+            type,
+            title: String(it.title || '').slice(0, 160),
+            detail: typeof it.detail === 'string' ? it.detail.slice(0, 120) : undefined,
+            at: typeof it.at === 'string' ? it.at.slice(0, 40) : new Date().toISOString(),
+          };
+        })
+        .filter((it) => Boolean(it.id && it.title))
+    : [];
+
   const rawGameStats = raw.gameStats && typeof raw.gameStats === 'object'
     ? (raw.gameStats as Record<string, unknown>)
     : null;
@@ -480,8 +515,23 @@ export function sanitizeServerProfile(rawInput: unknown, fallbackName = 'Абі�
     seenDiagnosticIds: stringList(raw.seenDiagnosticIds, 400),
     favoriteQuoteIds: stringList(raw.favoriteQuoteIds, 200),
     favoriteUniversityIds: stringList(raw.favoriteUniversityIds, 100),
+    favoriteLibraryIds: stringList(raw.favoriteLibraryIds, 300),
+    atlasCompletedIds: stringList(raw.atlasCompletedIds, 200),
+    studyDates,
+    activityLog,
     theme: raw.theme === 'light' ? 'light' : 'dark',
   };
+
+  if (raw.atlasQuizBest && typeof raw.atlasQuizBest === 'object') {
+    const aqb = raw.atlasQuizBest as Record<string, unknown>;
+    const total = Math.max(1, Math.min(200, Math.round(Number(aqb.total) || 1)));
+    const score = Math.max(0, Math.min(total, Math.round(Number(aqb.score) || 0)));
+    result.atlasQuizBest = {
+      score,
+      total,
+      lastUpdated: typeof aqb.lastUpdated === 'string' ? aqb.lastUpdated.slice(0, 40) : new Date().toISOString(),
+    };
+  }
 
   if (raw.latestMood && typeof raw.latestMood === 'object') {
     const lm = raw.latestMood as Record<string, unknown>;

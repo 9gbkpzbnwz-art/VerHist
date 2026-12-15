@@ -1103,11 +1103,12 @@ export const CareerView: React.FC<CareerViewProps> = ({
         </div>
       </section>
 
-      {selectedProfession ? (
-        renderProfessionDetail(selectedProfession)
-      ) : activeMode === 'universities' ? (
-        renderUniversitySelector()
-      ) : activeMode === 'test' ? (
+      <div key={selectedProfession?.id ?? activeMode} className="vh-panel-open">
+        {selectedProfession ? (
+          renderProfessionDetail(selectedProfession)
+        ) : activeMode === 'universities' ? (
+          renderUniversitySelector()
+        ) : activeMode === 'test' ? (
         <section className="space-y-6">
           {showLiveResult && liveEvaluation ? (
             <div className="space-y-6">
@@ -1418,6 +1419,7 @@ export const CareerView: React.FC<CareerViewProps> = ({
           )}
         </section>
       )}
+      </div>
     </div>
   );
 };

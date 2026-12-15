@@ -117,17 +117,25 @@ export interface MnemonicItem {
   visualCue: string;
 }
 
+export type PortraitAuthenticity =
+  | 'Автентичне зображення'
+  | 'Художня реконструкція'
+  | 'Сучасна ілюстрація'
+  | 'Достовірність не підтверджено';
+
 export interface ProfileAvatar {
   id: string;
   name: string;
   era: string;
   motto: string;
   imageUrl: string;
+  authenticityLabel: PortraitAuthenticity;
+  authenticityNote: string;
 }
 
 export interface QuizAttemptSummary {
   id: string;
-  mode: 'lesson' | 'diagnostic' | 'nmt';
+  mode: 'lesson' | 'diagnostic' | 'nmt' | 'atlas';
   lessonId?: string;
   title: string;
   score: number;
@@ -135,6 +143,14 @@ export interface QuizAttemptSummary {
   nmtScaleScore?: number;
   completedAt: string;
   eraBreakdown?: Record<number, { correct: number; total: number }>;
+}
+
+export interface LearningActivityItem {
+  id: string;
+  type: 'lesson' | 'quiz' | 'atlas' | 'mnemonic' | 'game';
+  title: string;
+  detail?: string;
+  at: string;
 }
 
 export type SupportMoodCategory = 'all' | 'tired' | 'anxiety' | 'doubt' | 'confidence';
@@ -256,6 +272,11 @@ export interface UserProfileState {
   seenDiagnosticIds: string[];
   favoriteQuoteIds: string[];
   favoriteUniversityIds: string[];
+  favoriteLibraryIds: string[];
+  atlasCompletedIds: string[];
+  atlasQuizBest?: { score: number; total: number; lastUpdated: string };
+  studyDates: string[];
+  activityLog: LearningActivityItem[];
   latestMood?: { moodId: string; date: string };
   careerResult?: CareerTestResult;
   gameStats?: GameStats;
@@ -274,4 +295,156 @@ export interface AiChatContext {
   date?: string;
   event?: string;
   mode?: 'question' | 'mnemonic';
+}
+
+export type AtlasMarkerKind = 'city' | 'battle' | 'treaty' | 'campaign' | 'uprising';
+
+export interface AtlasTerritoryPolygon {
+  id: string;
+  name: string;
+  description: string;
+  points: string;
+  fill: string;
+  stroke: string;
+  labelX: number;
+  labelY: number;
+}
+
+export interface AtlasRouteArrow {
+  id: string;
+  label: string;
+  path: string;
+  color: string;
+  dashed?: boolean;
+}
+
+export interface AtlasMarker {
+  id: string;
+  title: string;
+  date: string;
+  kind: AtlasMarkerKind;
+  x: number;
+  y: number;
+  summary: string;
+  nmtDetail: string;
+}
+
+export interface AtlasMapQuestion {
+  id: string;
+  prompt: string;
+  highlightMarkerId?: string;
+  highlightTerritoryId?: string;
+  options: string[];
+  correctIndex: number;
+  explanation: string;
+}
+
+export interface AtlasLocateTask {
+  id: string;
+  prompt: string;
+  targetMarkerId: string;
+  options?: string[];
+  correctOptionIndex?: number;
+  hint: string;
+  explanation?: string;
+}
+
+export interface AtlasArchivalMap {
+  id?: string;
+  label?: string;
+  imageUrl: string;
+  title: string;
+  dateLabel: string;
+  authenticityLabel: PortraitAuthenticity;
+  note: string;
+  sourceUrl?: string;
+}
+
+export interface AtlasPeriodMap {
+  id: string;
+  eraId: number;
+  periodLabel: string;
+  title: string;
+  dateLabel: string;
+  source: string;
+  overview: string;
+  archivalMap: AtlasArchivalMap;
+  archivalVariants?: AtlasArchivalMap[];
+  linkedFigureNames: string[];
+  legend: Array<{ color: string; label: string; shape?: 'area' | 'line' | 'marker' }>;
+  territories: AtlasTerritoryPolygon[];
+  routes: AtlasRouteArrow[];
+  markers: AtlasMarker[];
+  locateTasks: AtlasLocateTask[];
+  quizQuestions: AtlasMapQuestion[];
+}
+
+export type LibraryCategoryId =
+  | 'topics'
+  | 'figures'
+  | 'chronology'
+  | 'terms'
+  | 'events'
+  | 'causes'
+  | 'documents'
+  | 'monuments'
+  | 'maps'
+  | 'tables'
+  | 'portraits';
+
+export interface LibraryEntry {
+  id: string;
+  category: LibraryCategoryId;
+  eraId: number;
+  title: string;
+  subtitle: string;
+  theory: string[];
+  keyDates: Array<{ date: string; event: string }>;
+  figures: string[];
+  causes: string[];
+  consequences: string[];
+  summary: string;
+  quick60s: string[];
+  table?: {
+    headers: string[];
+    rows: string[][];
+  };
+  documentExcerpt?: {
+    title: string;
+    quote: string;
+    attribution: string;
+  };
+  visual?: {
+    type: 'portrait-image' | 'monument-photo' | 'map-image' | 'monument-plate' | 'map-preview';
+    imageUrl?: string;
+    plateCode?: string;
+    caption: string;
+    authenticityLabel?: PortraitAuthenticity;
+    authenticityNote?: string;
+  };
+  checkQuestion: {
+    prompt: string;
+    options: string[];
+    correctIndex: number;
+    explanation: string;
+  };
+  sources: Array<{ title: string; reference: string; url?: string }>;
+  linkedLessonId?: string;
+  topicNumbers?: number[];
+}
+
+export interface VisualMonumentCard {
+  id: string;
+  lessonIds: string[];
+  eraId: number;
+  kind: 'architecture' | 'culture' | 'map' | 'portrait';
+  title: string;
+  period: string;
+  authorOrArchitect: string;
+  location: string;
+  memoryCues: string[];
+  imageUrl: string;
+  authenticityLabel: PortraitAuthenticity;
+  authenticityNote: string;
+  sourceLabel: string;
 }

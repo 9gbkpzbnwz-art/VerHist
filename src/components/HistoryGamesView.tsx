@@ -587,7 +587,10 @@ export const HistoryGamesView: React.FC<HistoryGamesViewProps> = ({
       </section>
 
       {/* Active Game Arena */}
-      <section className="rounded-[24px] border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] p-5 sm:p-8 vh-shadow space-y-6">
+      <section
+        key={`${selectedGame}:${phase}`}
+        className="vh-panel-open rounded-[24px] border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] p-5 sm:p-8 vh-shadow space-y-6"
+      >
         {phase === 'TITLE_MENU' && (
           <div className="max-w-2xl mx-auto text-center space-y-6 py-4">
             <div className="w-14 h-14 rounded-2xl bg-[#fbf5e8] dark:bg-[#1e2f4a] border border-[#d6ad62]/70 flex items-center justify-center mx-auto text-[#82632c] dark:text-[#d6ad62]">

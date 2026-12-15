@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
   BarChart3,
+  BookMarked,
   BookOpen,
   CheckCircle2,
   ChevronDown,
@@ -9,6 +10,7 @@ import {
   Cloud,
   ExternalLink,
   Headphones,
+  Map as MapIcon,
   Search,
 } from 'lucide-react';
 import { ALL_LESSONS } from '../data/lessons';
@@ -27,6 +29,8 @@ interface CurriculumViewProps {
   onOpenLesson: (lessonId: string, initialMode?: LessonViewMode) => void;
   onOpenSimulator: () => void;
   onOpenAnalytics: () => void;
+  onOpenAtlas: () => void;
+  onOpenLibrary: () => void;
 }
 
 const VIDEO_COLLECTIONS: Array<{ title: string; era: string; query: string }> = [
@@ -70,6 +74,8 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
   onOpenLesson,
   onOpenSimulator,
   onOpenAnalytics,
+  onOpenAtlas,
+  onOpenLibrary,
 }) => {
   const [kindFilter, setKindFilter] = useState<'all' | 'topic' | 'overview'>('all');
   const [eraFilter, setEraFilter] = useState<number | 'all'>('all');
@@ -118,19 +124,28 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
             ✦
           </span>
 
-          <div className="relative z-10 space-y-3">
-            <p className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-[#d6ad62]">
-              Історія починається сьогодні
+          <div className="relative z-10 space-y-3.5">
+            <p className="font-condensed text-xs font-semibold uppercase tracking-[0.22em] text-[#d6ad62]">
+              Хроніка державності · Історія починається сьогодні
             </p>
-            <h1 className="font-display text-3xl sm:text-[40px] font-bold leading-[1.12] text-white">
-              Готуйся до НМТ.<br />Вивчай історію України.
+            <h1 className="leading-[1.08] text-white text-balance max-w-2xl">
+              <span className="block font-display text-3xl sm:text-[42px] font-bold tracking-tight">
+                Готуйся до НМТ.
+              </span>
+              <span className="block font-editorial italic font-semibold text-[34px] sm:text-[48px] text-[#e4c783] mt-0.5">
+                Вивчай історію України.
+              </span>
             </h1>
             <p className="text-sm sm:text-[15px] text-[#d3dbe6] max-w-xl leading-relaxed">
-              Усі 32 теми програми, звукові лекції, 6 історичних оглядів та по 24 тести з поясненнями. 10–15 хвилин щодня — і ти впевнено складеш НМТ.
+              Усі 32 теми програми, звукові лекції, 6 історичних оглядів та по 24 тести з поясненнями.{' '}
+              <span className="font-mono-num text-[#e4c783] font-semibold">10–15</span> хвилин щодня — і ти впевнено складеш НМТ.
+            </p>
+            <p className="font-editorial italic text-[17px] sm:text-[18px] text-[#e4c783]/95 pt-1 border-t border-white/15 max-w-lg">
+              «Хто не знає свого минулого, той не вартий майбутнього» — Максим Рильський
             </p>
           </div>
 
-          <div className="relative z-10 flex flex-wrap items-center gap-3">
+          <div className="relative z-10 flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               onClick={() => onOpenLesson(nextDailyLesson.id, 'notes')}
@@ -140,28 +155,44 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={onOpenSimulator}
-              className="inline-flex items-center gap-2 px-4 py-3 rounded-xl border border-white/25 bg-white/10 text-white text-sm font-semibold hover:bg-white/15 transition-colors min-h-[44px] whitespace-nowrap shrink-0"
+              onClick={onOpenAtlas}
+              className="inline-flex items-center gap-1.5 px-3.5 py-3 rounded-xl border border-white/25 bg-white/10 text-white text-sm font-semibold hover:bg-white/15 transition-colors min-h-[44px] whitespace-nowrap shrink-0"
             >
-              <span>Діагностика й Пробний НМТ</span>
+              <MapIcon className="w-4 h-4 text-[#d6ad62] shrink-0" />
+              <span>Історія на карті</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenLibrary}
+              className="inline-flex items-center gap-1.5 px-3.5 py-3 rounded-xl border border-white/25 bg-white/10 text-white text-sm font-semibold hover:bg-white/15 transition-colors min-h-[44px] whitespace-nowrap shrink-0"
+            >
+              <BookMarked className="w-4 h-4 text-[#d6ad62] shrink-0" />
+              <span>Бібліотека</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenSimulator}
+              className="inline-flex items-center gap-2 px-3.5 py-3 rounded-xl border border-white/25 bg-white/10 text-white text-sm font-semibold hover:bg-white/15 transition-colors min-h-[44px] whitespace-nowrap shrink-0"
+            >
+              <span>Пробний НМТ</span>
             </button>
           </div>
         </div>
 
         {/* Right Ivory Profile Card with Author Portrait */}
-        <div className="lg:col-span-5 rounded-[24px] border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] p-5 sm:p-6 flex flex-col justify-between gap-5 vh-shadow">
+        <div className="lg:col-span-5 rounded-[24px] border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] p-5 sm:p-6 flex flex-col justify-between gap-4 vh-shadow">
           <div className="flex items-start sm:items-center gap-4">
             <img
               src="/author-portrait.jpg"
               alt="Авторка курсу VerHist"
-              className="w-[96px] h-[124px] sm:w-[116px] sm:h-[148px] object-cover object-[center_35%] rounded-2xl border-[3px] border-white dark:border-[#2a3b58] shadow-[0_5px_18px_rgba(0,0,0,0.14)] shrink-0"
+              className="w-[92px] h-[118px] sm:w-[112px] sm:h-[144px] object-cover object-[center_35%] rounded-2xl border-[3px] border-white dark:border-[#2a3b58] shadow-[0_5px_18px_rgba(0,0,0,0.14)] shrink-0"
             />
             <div className="min-w-0 space-y-1.5">
-              <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#82632c] dark:text-[#d6ad62] block">
+              <span className="font-condensed text-xs font-semibold uppercase tracking-[0.18em] text-[#82632c] dark:text-[#d6ad62] block">
                 Твій історичний простір
               </span>
-              <h2 className="font-display text-xl sm:text-[22px] font-bold text-[#101b2d] dark:text-[#fffdf8] leading-snug">
-                Вітаю у VerHist!
+              <h2 className="font-editorial text-2xl sm:text-[28px] font-bold text-[#101b2d] dark:text-[#fffdf8] leading-tight">
+                Вітаю у <span className="italic text-[#82632c] dark:text-[#d6ad62]">VerHist</span>!
               </h2>
               <p className="text-[13px] text-[#718096] dark:text-[#b4bfd0] leading-relaxed">
                 Навчайся у власному темпі та зберігай свій шлях до бажаного балу НМТ.
@@ -183,7 +214,35 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-[#e9e1d3] dark:border-[#2a3b58]">
+          {/* Typographic Knowledge Scale Strip */}
+          <div className="grid grid-cols-3 gap-2 py-2.5 border-y border-[#e9e1d3] dark:border-[#2a3b58] text-center">
+            <div>
+              <p className="font-condensed text-2xl font-bold leading-none text-[#101b2d] dark:text-[#fffdf8] tabular-nums">
+                32
+              </p>
+              <p className="text-[11px] font-medium text-[#718096] dark:text-[#b4bfd0] mt-1">
+                теми НМТ
+              </p>
+            </div>
+            <div className="border-x border-[#e9e1d3] dark:border-[#2a3b58]">
+              <p className="font-condensed text-2xl font-bold leading-none text-[#82632c] dark:text-[#d6ad62] tabular-nums">
+                128
+              </p>
+              <p className="text-[11px] font-medium text-[#718096] dark:text-[#b4bfd0] mt-1">
+                постатей
+              </p>
+            </div>
+            <div>
+              <p className="font-condensed text-2xl font-bold leading-none text-[#101b2d] dark:text-[#fffdf8] tabular-nums">
+                6
+              </p>
+              <p className="text-[11px] font-medium text-[#718096] dark:text-[#b4bfd0] mt-1">
+                оглядів
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               onClick={onOpenAuth}
@@ -203,28 +262,28 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[#526075] dark:text-[#b4bfd0]">
             <span>
               Уроки:{' '}
-              <strong className="text-[#101b2d] dark:text-[#fffdf8] font-mono-num tabular-nums">
+              <strong className="text-[#101b2d] dark:text-[#fffdf8] font-condensed text-base tracking-wide tabular-nums">
                 {completedCount}/{ALL_LESSONS.length}
               </strong>
             </span>
             <span>·</span>
             <span>
               Тестів:{' '}
-              <strong className="text-[#101b2d] dark:text-[#fffdf8] font-mono-num tabular-nums">
+              <strong className="text-[#101b2d] dark:text-[#fffdf8] font-condensed text-base tracking-wide tabular-nums">
                 {profile.attempts.length}
               </strong>
             </span>
             <span>·</span>
             <span>
               Дати:{' '}
-              <strong className="text-[#101b2d] dark:text-[#fffdf8] font-mono-num tabular-nums">
+              <strong className="text-[#101b2d] dark:text-[#fffdf8] font-condensed text-base tracking-wide tabular-nums">
                 {profile.masteredMnemonics.length}/{MNEMONICS.length}
               </strong>
             </span>
             <span>·</span>
             <span>
               Останній тест:{' '}
-              <strong className="text-[#82632c] dark:text-[#d6ad62] font-mono-num tabular-nums">
+              <strong className="text-[#82632c] dark:text-[#d6ad62] font-condensed text-base tracking-wide tabular-nums">
                 {lastScoreDisplay}
               </strong>
             </span>
@@ -243,16 +302,17 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1.5 min-w-0 flex-1">
             <div className="text-xs font-semibold text-[#82632c] dark:text-[#d6ad62]">
-              Наступний крок ·{' '}
+              <span className="font-condensed uppercase tracking-wider">Наступний крок</span>
+              {' · '}
               {nextDailyLesson.kind === 'topic'
                 ? `Тема ${nextDailyLesson.number}`
                 : `Огляд ${nextDailyLesson.number}`}
               {' · '}
-              {nextDailyEra?.shortTitle}
+              <span className="font-editorial italic text-sm font-semibold">{nextDailyEra?.shortTitle}</span>
               {' · '}
               <span className="font-mono-num">{nextDailyLesson.timeframe}</span>
             </div>
-            <h3 className="font-display text-lg sm:text-xl font-bold text-[#101b2d] dark:text-[#fffdf8] truncate">
+            <h3 className="font-display text-lg sm:text-[22px] font-bold text-[#101b2d] dark:text-[#fffdf8] truncate">
               {nextDailyLesson.title}
             </h3>
             <div className="flex items-center gap-3 pt-1">
@@ -293,14 +353,17 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
       <section className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
-            <p className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-[#82632c] dark:text-[#d6ad62]">
-              Навчальна бібліотека
+            <p className="font-condensed text-xs font-semibold uppercase tracking-[0.22em] text-[#82632c] dark:text-[#d6ad62]">
+              Навчальна програма
             </p>
-            <h2 className="font-display text-2xl sm:text-[27px] font-bold text-[#101b2d] dark:text-[#fffdf8]">
-              Програма НМТ: 32 теми та 6 оглядів
+            <h2 className="font-display text-2xl sm:text-[30px] font-bold text-[#101b2d] dark:text-[#fffdf8]">
+              Програма НМТ:{' '}
+              <span className="font-editorial italic font-semibold text-[#82632c] dark:text-[#d6ad62]">
+                32 теми та 6 оглядів
+              </span>
             </h2>
           </div>
-          <span className="text-xs sm:text-sm text-[#718096] dark:text-[#b4bfd0]">
+          <span className="font-editorial italic text-sm sm:text-base text-[#718096] dark:text-[#b4bfd0]">
             Конспект · Аудіолекція · 24 тести
           </span>
         </div>
@@ -388,7 +451,7 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
               return (
                 <article
                   key={lesson.id}
-                  className={`group rounded-[18px] border p-5 transition-all flex flex-col justify-between gap-4 vh-shadow ${
+                  className={`group vh-card-hover rounded-[18px] border p-5 flex flex-col justify-between gap-4 vh-shadow ${
                     lesson.kind === 'overview'
                       ? 'border-[#d6ad62]/80 bg-[#fbf5e8] dark:bg-[#1b283d] hover:border-[#b68a42]'
                       : 'border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] hover:border-[#d6ad62]'
@@ -399,14 +462,19 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
                     onClick={() => onOpenLesson(lesson.id, 'notes')}
                     className="text-left space-y-2 focus:outline-none"
                   >
-                    <div className="flex items-center justify-between gap-2 text-xs text-[#82632c] dark:text-[#d6ad62] font-semibold">
-                      <span className="truncate">
-                        {lesson.kind === 'topic'
-                          ? `Тема ${lesson.number}`
-                          : `Історичний огляд ${lesson.number}`}
-                        {' · '}
-                        <span className="font-mono-num">{lesson.timeframe}</span>
-                      </span>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-baseline gap-2.5 min-w-0">
+                        <span className="font-condensed text-[24px] font-bold leading-none text-[#82632c]/85 dark:text-[#d6ad62] tabular-nums shrink-0">
+                          {lesson.kind === 'topic'
+                            ? String(lesson.number).padStart(2, '0')
+                            : `0${lesson.number}`}
+                        </span>
+                        <span className="text-xs text-[#82632c] dark:text-[#d6ad62] font-semibold truncate">
+                          {lesson.kind === 'topic' ? 'Тема' : 'Огляд'}
+                          {' · '}
+                          <span className="font-mono-num">{lesson.timeframe}</span>
+                        </span>
+                      </div>
                       {isCompleted && (
                         <CheckCircle2
                           className="w-4 h-4 text-[#477b62] dark:text-[#6fd1a2] shrink-0"
@@ -415,7 +483,13 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
                       )}
                     </div>
 
-                    <h3 className="font-display text-[19px] font-bold text-[#101b2d] dark:text-[#fffdf8] group-hover:text-[#82632c] dark:group-hover:text-[#d6ad62] transition-colors leading-snug">
+                    <h3
+                      className={`${
+                        lesson.kind === 'overview'
+                          ? 'font-editorial text-[22px]'
+                          : 'font-display text-[19px]'
+                      } font-bold text-[#101b2d] dark:text-[#fffdf8] group-hover:text-[#82632c] dark:group-hover:text-[#d6ad62] transition-colors leading-snug`}
+                    >
                       {lesson.title}
                     </h3>
 
@@ -426,9 +500,11 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
 
                   <div className="pt-3 border-t border-[#e9e1d3] dark:border-[#2a3b58] flex items-center justify-between gap-2 text-xs">
                     <span className="text-[#718096] dark:text-[#b4bfd0] truncate min-w-0">
-                      {era?.shortTitle}
+                      <span className="font-editorial italic text-[13.5px] font-semibold text-[#526075] dark:text-[#c7d0dd]">
+                        {era?.shortTitle}
+                      </span>
                       {score ? (
-                        <span className="text-[#82632c] dark:text-[#d6ad62] font-semibold tabular-nums">
+                        <span className="text-[#82632c] dark:text-[#d6ad62] font-mono-num font-semibold tabular-nums">
                           {' '}
                           · {score.best}/{score.total}
                         </span>
@@ -470,11 +546,14 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
       <section className="rounded-[20px] border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#fffdf8] dark:bg-[#131f33] p-5 sm:p-6 vh-shadow space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <p className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-[#82632c] dark:text-[#d6ad62]">
-              Додатково
+            <p className="font-condensed text-xs font-semibold uppercase tracking-[0.2em] text-[#82632c] dark:text-[#d6ad62]">
+              Додаткові матеріали
             </p>
             <h2 className="font-display text-xl sm:text-2xl font-bold text-[#101b2d] dark:text-[#fffdf8]">
-              Відеотека за епохами (6 добірок)
+              Відеотека за епохами{' '}
+              <span className="font-editorial italic font-semibold text-[#82632c] dark:text-[#d6ad62]">
+                (6 добірок)
+              </span>
             </h2>
           </div>
 
@@ -489,14 +568,14 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
         </div>
 
         {videosOpen && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-2 border-t border-[#e9e1d3] dark:border-[#2a3b58]">
+          <div className="vh-panel-open grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-2 border-t border-[#e9e1d3] dark:border-[#2a3b58]">
             {VIDEO_COLLECTIONS.map((vid) => (
               <div
                 key={vid.title}
                 className="rounded-[16px] border border-[#e9e1d3] dark:border-[#2a3b58] bg-[#f7f1e5]/45 dark:bg-[#0e1726] p-4 flex flex-col justify-between gap-3"
               >
                 <div className="space-y-1">
-                  <span className="text-xs font-semibold text-[#82632c] dark:text-[#d6ad62]">
+                  <span className="font-editorial italic text-sm font-semibold text-[#82632c] dark:text-[#d6ad62]">
                     {vid.era}
                   </span>
                   <h3 className="font-display text-base font-bold text-[#101b2d] dark:text-[#fffdf8]">
