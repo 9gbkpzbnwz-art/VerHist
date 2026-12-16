@@ -268,7 +268,9 @@ async function startServer() {
       if (authCreateErr || !createdAuth?.user?.id) {
         console.error('Auth admin createUser error:', authCreateErr);
         return res.status(500).json({
-          error: 'Не вдалося створити акаунт у Supabase. Спробуйте ще раз.',
+          error: authCreateErr
+            ? mapSupabaseSchemaError(authCreateErr as { code?: string; message?: string; status?: number })
+            : 'Не вдалося створити акаунт у Supabase. Спробуйте ще раз.',
         });
       }
 

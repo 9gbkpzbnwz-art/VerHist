@@ -126,8 +126,13 @@ export default async function handler(req) {
       });
 
     if (authCreateErr || !createdAuth?.user?.id) {
+      console.error('Netlify auth createUser error:', authCreateErr);
       return jsonResponse(
-        { error: 'Не вдалося створити акаунт у Supabase. Спробуйте ще раз.' },
+        {
+          error: authCreateErr
+            ? mapSupabaseSchemaError(authCreateErr)
+            : 'Не вдалося створити акаунт у Supabase. Спробуйте ще раз.',
+        },
         500,
       );
     }

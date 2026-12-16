@@ -372,7 +372,11 @@ export function useUserProfile() {
         if (!res.ok) {
           setAuthIsError(true);
           setAuthMessage(
-            typeof data.error === 'string' ? data.error : 'Невірний логін або пароль.',
+            typeof data.error === 'string'
+              ? data.error
+              : res.status >= 502
+              ? 'Сервер не встиг отримати відповідь від бази Supabase. Перевірте SUPABASE_URL у налаштуваннях.'
+              : 'Невірний логін або пароль.',
           );
           return false;
         }
@@ -435,7 +439,11 @@ export function useUserProfile() {
         if (!res.ok) {
           setAuthIsError(true);
           setAuthMessage(
-            typeof data.error === 'string' ? data.error : 'Не вдалося зареєструватися.',
+            typeof data.error === 'string'
+              ? data.error
+              : res.status >= 502
+              ? 'Сервер не встиг отримати відповідь від бази Supabase. Перевірте SUPABASE_URL у налаштуваннях.'
+              : 'Не вдалося зареєструватися.',
           );
           return {
             ok: false,

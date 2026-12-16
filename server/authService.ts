@@ -26,36 +26,62 @@ export function getSessionSecret(): string | null {
   return null;
 }
 
+function cleanEnvValue(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .replace(/^["']+|["']+$/g, '')
+    .trim();
+}
+
 function getSupabaseUrl(): string {
-  const raw =
-    (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
+  const raw = cleanEnvValue(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '');
   if (/^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/i.test(raw)) {
     return raw.replace(/\/$/, '');
   }
   return DEFAULT_SUPABASE_URL;
 }
 
-let cachedAdminClient: { key: string; client: SupabaseClient } | null = null;
+function fetchWithTimeout(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 5500);
+  if (init.signal) {
+    if (init.signal.aborted) {
+      controller.abort();
+    } else {
+      init.signal.addEventListener('abort', () => controller.abort(), { once: true });
+    }
+  }
+  return fetch(input, { ...init, signal: controller.signal }).finally(() => {
+    clearTimeout(timeoutId);
+  });
+}
+
+let cachedAdminClient: { key: string; url: string; client: SupabaseClient } | null = null;
 
 export function getSupabaseAdmin(): SupabaseClient | null {
-  const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '')
-    .trim()
-    .replace(/^["']+|["']+$/g, '')
-    .trim();
+  const serviceRoleKey = cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY || '');
   if (!serviceRoleKey) return null;
 
-  if (cachedAdminClient && cachedAdminClient.key === serviceRoleKey) {
+  const targetUrl = getSupabaseUrl();
+  if (
+    cachedAdminClient &&
+    cachedAdminClient.key === serviceRoleKey &&
+    cachedAdminClient.url === targetUrl
+  ) {
     return cachedAdminClient.client;
   }
 
-  const client = createClient(getSupabaseUrl(), serviceRoleKey, {
+  const client = createClient(targetUrl, serviceRoleKey, {
     auth: {
       persistSession: false,
       autoRefreshToken: false,
       detectSessionInUrl: false,
     },
+    global: {
+      fetch: fetchWithTimeout,
+    },
   });
-  cachedAdminClient = { key: serviceRoleKey, client };
+  cachedAdminClient = { key: serviceRoleKey, url: targetUrl, client };
   return client;
 }
 
@@ -363,8 +389,16 @@ export function getClientIp(req: IncomingMessage): string {
   return forwarded || req.socket?.remoteAddress || 'unknown';
 }
 
-export function mapSupabaseSchemaError(err: { code?: string; message?: string } | null): string {
+export function mapSupabaseSchemaError(err: {
+  code?: string;
+  message?: string;
+  details?: string;
+  status?: number;
+} | null): string {
   const msg = String(err?.message || '').toLowerCase();
+  const details = String(err?.details || '').toLowerCase();
+  const status = Number(err?.status || 0);
+
   if (
     (msg.includes('student_accounts') || msg.includes('student_sessions')) &&
     (msg.includes('does not exist') || msg.includes('schema cache') || err?.code === '42P01')
@@ -373,6 +407,27 @@ export function mapSupabaseSchemaError(err: { code?: string; message?: string } 
   }
   if (err?.code === '23505' || msg.includes('duplicate key')) {
     return 'Цей логін уже зайнятий. Оберіть інший логін.';
+  }
+  if (
+    status === 401 ||
+    status === 403 ||
+    msg.includes('invalid api key') ||
+    msg.includes('invalid jwt') ||
+    msg.includes('not allowed')
+  ) {
+    return 'Недійсний ключ SUPABASE_SERVICE_ROLE_KEY або він не відповідає вказаному SUPABASE_URL.';
+  }
+  if (
+    msg.includes('fetch failed') ||
+    msg.includes('abort') ||
+    msg.includes('timeout') ||
+    details.includes('fetch failed') ||
+    details.includes('enotfound') ||
+    status === 502 ||
+    status === 503 ||
+    status === 504
+  ) {
+    return 'Не вдалося підключитися до бази Supabase. Перевірте SUPABASE_URL: потрібен Project URL виду https://xxxxxxxxxxxx.supabase.co із Supabase → Settings → Data API.';
   }
   return 'Не вдалося звернутися до бази даних Supabase. Спробуйте ще раз.';
 }
