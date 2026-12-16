@@ -30,7 +30,6 @@ export default function App() {
     authIsError,
     signIn,
     signUp,
-    resetPassword,
     signOut,
     syncNow,
     setName,
@@ -246,7 +245,6 @@ export default function App() {
         authIsError={authIsError}
         onSignIn={signIn}
         onSignUp={signUp}
-        onResetPassword={resetPassword}
         onSignOut={signOut}
         onSyncNow={syncNow}
       />

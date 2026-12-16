@@ -257,7 +257,7 @@ export interface UniversityProfile {
 
 export interface AuthUser {
   id: string;
-  email: string;
+  username: string;
   displayName: string;
 }
 
