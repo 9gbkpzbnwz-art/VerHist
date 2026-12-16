@@ -5,13 +5,21 @@ const DEFAULT_SUPABASE_URL = 'https://zxmargbhuqaukzouxzuo.supabase.co';
 const DEFAULT_SUPABASE_PUBLISHABLE_KEY =
   'sb_publishable_UBBoNdOqsR2U7aff8_8ShQ_OWWne-20';
 
-const envUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || '';
-const envKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() || '';
+function cleanEnv(raw: unknown): string {
+  return String(raw || '')
+    .trim()
+    .replace(/^["']+|["']+$/g, '')
+    .trim();
+}
 
-const supabaseUrl = /^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/i.test(envUrl)
-  ? envUrl.replace(/\/$/, '')
-  : DEFAULT_SUPABASE_URL;
-const supabaseKey = envKey.length >= 20 ? envKey : DEFAULT_SUPABASE_PUBLISHABLE_KEY;
+const envUrl = cleanEnv(import.meta.env.VITE_SUPABASE_URL);
+const envKey = cleanEnv(import.meta.env.VITE_SUPABASE_ANON_KEY);
+
+const hasValidEnvPair =
+  /^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/i.test(envUrl) && envKey.length >= 20;
+
+const supabaseUrl = hasValidEnvPair ? envUrl.replace(/\/$/, '') : DEFAULT_SUPABASE_URL;
+const supabaseKey = hasValidEnvPair ? envKey : DEFAULT_SUPABASE_PUBLISHABLE_KEY;
 
 export const supabase = createClient(supabaseUrl, supabaseKey, {
   auth: {
@@ -20,6 +28,60 @@ export const supabase = createClient(supabaseUrl, supabaseKey, {
     detectSessionInUrl: true,
   },
 });
+
+export function mapSupabaseAuthError(err: { message?: string; status?: number } | null): string {
+  const msg = String(err?.message || '').toLowerCase();
+  const status = Number(err?.status || 0);
+
+  if (msg.includes('invalid login credentials')) {
+    return 'Невірна електронна пошта або пароль.';
+  }
+  if (msg.includes('email not confirmed')) {
+    return 'Пошту ще не підтверджено. Перевір лист у поштовій скриньці (або в папці «Спам»).';
+  }
+  if (
+    msg.includes('user already registered') ||
+    msg.includes('already been registered') ||
+    msg.includes('already exists')
+  ) {
+    return 'Акаунт із цією поштою вже існує. Спробуй увійти на вкладці «Увійти».';
+  }
+  if (msg.includes('password should be at least') || msg.includes('weak_password')) {
+    return 'Пароль має містити щонайменше 6 символів.';
+  }
+  if (msg.includes('unable to validate email') || msg.includes('invalid format')) {
+    return 'Вкажи коректну електронну пошту.';
+  }
+  if (
+    status === 429 ||
+    msg.includes('rate limit') ||
+    msg.includes('too many requests') ||
+    msg.includes('over_email_send_rate_limit')
+  ) {
+    return 'Забагато спроб або перевищено ліміт листів Supabase. Зачекай кілька хвилин або вимкни Confirm email у налаштуваннях Supabase.';
+  }
+  if (msg.includes('signups not allowed') || msg.includes('signup is disabled')) {
+    return 'Реєстрацію вимкнено в налаштуваннях Supabase (Authentication → Providers → Email).';
+  }
+  if (msg.includes('failed to fetch') || msg.includes('network') || msg.includes('load failed')) {
+    return 'Не вдалося з’єднатися із сервером Supabase. Перевір підключення до інтернету.';
+  }
+  return 'Помилка авторизації Supabase. Перевір пошту, пароль і спробуй ще раз.';
+}
+
+export function mapSupabaseDbError(err: { code?: string; message?: string } | null): string {
+  const msg = String(err?.message || '').toLowerCase();
+  if (
+    msg.includes('learning_progress') &&
+    (msg.includes('does not exist') || msg.includes('schema cache') || err?.code === '42P01')
+  ) {
+    return 'У базі Supabase відсутня таблиця learning_progress. Виконай SQL-міграцію.';
+  }
+  if (msg.includes('failed to fetch') || msg.includes('network') || msg.includes('load failed')) {
+    return 'Не вдалося з’єднатися з базою Supabase. Перевір підключення до інтернету.';
+  }
+  return 'Не вдалося синхронізувати прогрес із Supabase.';
+}
 
 export interface LearningProgressRow {
   user_id: string;
@@ -301,6 +363,24 @@ export async function loadAndMergeCloudProgress(
   };
 }
 
+function computeStreakFromStudyDates(studyDates: string[], baseStreak: number): number {
+  if (!Array.isArray(studyDates) || studyDates.length === 0) {
+    return Math.max(0, baseStreak);
+  }
+  const unique = Array.from(new Set(studyDates)).sort();
+  let streak = 1;
+  for (let i = unique.length - 1; i > 0; i--) {
+    const cur = Date.parse(`${unique[i]}T00:00:00Z`);
+    const prev = Date.parse(`${unique[i - 1]}T00:00:00Z`);
+    if (Number.isFinite(cur) && Number.isFinite(prev) && cur - prev === 86400000) {
+      streak++;
+    } else {
+      break;
+    }
+  }
+  return Math.max(streak, baseStreak);
+}
+
 export async function saveCloudProgress(
   userId: string,
   profile: UserProfileState,
@@ -313,13 +393,14 @@ export async function saveCloudProgress(
     profile.completedLessons.length * 10 +
       profile.attempts.reduce((acc, a) => acc + a.score, 0),
   );
+  const computedStreak = computeStreakFromStudyDates(profile.studyDates ?? [], baseStreak);
   const todayStr = new Date().toISOString().slice(0, 10);
 
   const payload: LearningProgressRow = {
     user_id: userId,
     completed_lessons: profile.completedLessons,
     points: computedPoints,
-    streak: Math.max(1, baseStreak),
+    streak: Math.max(1, computedStreak),
     last_study_date: todayStr,
     quiz_results: {
       ...existingRemoteQuizResults,

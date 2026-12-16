@@ -21,13 +21,14 @@ interface AuthModalProps {
   syncStatus: CloudSyncStatus;
   authMessage: string;
   authIsError: boolean;
-  onSignIn: (username: string, password: string) => Promise<boolean>;
+  onSignIn: (email: string, password: string) => Promise<boolean>;
   onSignUp: (params: SignUpParams) => Promise<SignUpOutcome>;
+  onResetPassword: (email: string) => Promise<boolean>;
   onSignOut: () => Promise<void>;
   onSyncNow: () => Promise<void>;
 }
 
-const USERNAME_PATTERN = /^[a-z0-9][a-z0-9._-]{2,31}$/;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const AuthModal: React.FC<AuthModalProps> = ({
   isOpen,
@@ -38,12 +39,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   authIsError,
   onSignIn,
   onSignUp,
+  onResetPassword,
   onSignOut,
   onSyncNow,
 }) => {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [displayName, setDisplayName] = useState('');
-  const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [website, setWebsite] = useState('');
@@ -73,22 +75,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   const validate = (): boolean => {
-    const cleanUsername = username.trim().toLowerCase();
-    if (!cleanUsername || !password) {
-      setLocalError('Вкажи логін і пароль.');
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !password) {
+      setLocalError('Вкажи електронну пошту і пароль.');
+      return false;
+    }
+    if (!EMAIL_PATTERN.test(cleanEmail)) {
+      setLocalError('Вкажи коректну електронну пошту (наприклад, name@gmail.com).');
       return false;
     }
     if (mode === 'register') {
-      if (cleanUsername.length < 3 || cleanUsername.length > 32) {
-        setLocalError('Логін має містити від 3 до 32 символів.');
-        return false;
-      }
-      if (!USERNAME_PATTERN.test(cleanUsername)) {
-        setLocalError(
-          'Логін може містити лише латинські літери, цифри, крапку, підкреслення або дефіс (без пробілів).',
-        );
-        return false;
-      }
       if (password.length < 6) {
         setLocalError('Пароль має містити щонайменше 6 символів.');
         return false;
@@ -108,14 +104,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setBusy(true);
     try {
       if (mode === 'login') {
-        const ok = await onSignIn(username.trim().toLowerCase(), password);
+        const ok = await onSignIn(email.trim().toLowerCase(), password);
         if (ok) {
           setPassword('');
           onClose();
         }
       } else {
         const outcome = await onSignUp({
-          username: username.trim().toLowerCase(),
+          email: email.trim().toLowerCase(),
           password,
           confirmPassword,
           displayName: displayName.trim() || undefined,
@@ -126,8 +122,27 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           setPassword('');
           setConfirmPassword('');
           onClose();
+        } else if (outcome.needsEmailConfirmation) {
+          setPassword('');
+          setConfirmPassword('');
         }
       }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResetPassword = async () => {
+    if (busy) return;
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !EMAIL_PATTERN.test(cleanEmail)) {
+      setLocalError('Вкажи свою електронну пошту вище, щоб отримати лист для відновлення пароля.');
+      return;
+    }
+    setLocalError(null);
+    setBusy(true);
+    try {
+      await onResetPassword(cleanEmail);
     } finally {
       setBusy(false);
     }
@@ -138,7 +153,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setBusy(true);
     try {
       await onSignOut();
-      setUsername('');
+      setEmail('');
       setPassword('');
       setConfirmPassword('');
       setDisplayName('');
@@ -163,6 +178,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     !isError &&
     (displayStatus.includes('створено') ||
       displayStatus.includes('синхронізовано') ||
+      displayStatus.includes('надіслано') ||
       displayStatus.includes('Вітаємо'));
 
   return (
@@ -208,10 +224,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
             <div className="space-y-0.5">
               <p className="text-base font-bold text-[#101b2d] dark:text-[#fffdf8]">
-                {cloudUser.displayName || cloudUser.username}
+                {cloudUser.displayName || cloudUser.email}
               </p>
               <p className="text-xs font-mono-num text-[#718096] dark:text-[#b4bfd0]">
-                @{cloudUser.username}
+                {cloudUser.email}
               </p>
             </div>
 
@@ -315,42 +331,48 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
               <div>
                 <label
-                  htmlFor="authUsername"
+                  htmlFor="authEmail"
                   className="block text-xs font-semibold text-[#243044] dark:text-[#e5dec9] mb-1"
                 >
-                  {mode === 'register' ? 'Унікальний логін' : 'Логін'}
+                  Електронна пошта
                 </label>
                 <input
-                  id="authUsername"
-                  type="text"
-                  autoComplete="username"
+                  id="authEmail"
+                  type="email"
+                  autoComplete="email"
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
                   required
-                  maxLength={32}
-                  value={username}
+                  value={email}
                   onChange={(e) => {
-                    setUsername(e.target.value);
+                    setEmail(e.target.value);
                     setLocalError(null);
                   }}
-                  placeholder="Наприклад, veronika.nmt"
+                  placeholder="Наприклад, veronika@gmail.com"
                   className="w-full h-11 px-3.5 rounded-xl border border-[#e9e1d3] dark:border-[#2a3b58] bg-white dark:bg-[#0c1422] text-sm text-[#243044] dark:text-[#efe7d8] focus:outline-none focus:ring-2 focus:ring-[#d6ad62]"
                 />
-                {mode === 'register' && (
-                  <p className="mt-1 text-[11px] text-[#718096] dark:text-[#b4bfd0]">
-                    Від 3 до 32 символів: латинські літери, цифри, крапка, підкреслення або дефіс. Пошта не потрібна.
-                  </p>
-                )}
               </div>
 
               <div>
-                <label
-                  htmlFor="authPassword"
-                  className="block text-xs font-semibold text-[#243044] dark:text-[#e5dec9] mb-1"
-                >
-                  Пароль
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label
+                    htmlFor="authPassword"
+                    className="block text-xs font-semibold text-[#243044] dark:text-[#e5dec9]"
+                  >
+                    Пароль
+                  </label>
+                  {mode === 'login' && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={handleResetPassword}
+                      className="text-[11px] font-semibold text-[#82632c] dark:text-[#d6ad62] hover:underline disabled:opacity-60"
+                    >
+                      Забули пароль?
+                    </button>
+                  )}
+                </div>
                 <div className="relative">
                   <input
                     id="authPassword"
