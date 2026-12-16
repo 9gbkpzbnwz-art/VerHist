@@ -203,7 +203,7 @@ export const CurriculumView: React.FC<CurriculumViewProps> = ({
                   <span className="truncate">
                     {syncStatus === 'syncing'
                       ? 'Синхронізація...'
-                      : cloudUser.displayName || `@${cloudUser.username}`}
+                      : cloudUser.displayName || cloudUser.email}
                   </span>
                 </p>
               ) : (

@@ -412,7 +412,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   };
 
   const displayUserName =
-    profile.name.trim() || cloudUser?.displayName || cloudUser?.username || 'Абітурієнт';
+    profile.name.trim() || cloudUser?.displayName || cloudUser?.email || 'Абітурієнт';
 
   const activeAttempt =
     selectedAttemptIdx !== null && stats.chronologicalAttempts[selectedAttemptIdx]
@@ -442,7 +442,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <div className="space-y-1.5 min-w-0">
               <p className="text-xs font-semibold text-[#718096] dark:text-[#b4bfd0] truncate">
                 {cloudUser
-                  ? `Особистий кабінет · @${cloudUser.username}`
+                  ? `Особистий кабінет · ${cloudUser.email}`
                   : `Гостьовий кабінет · Наставник ${currentAvatar.name}`}
               </p>
               <h1 className="font-display text-2xl sm:text-[30px] font-bold text-[#101b2d] dark:text-[#fffdf8] truncate">
@@ -469,7 +469,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 {cloudUser
                   ? syncStatus === 'syncing'
                     ? 'Синхронізація...'
-                    : `Акаунт @${cloudUser.username}`
+                    : cloudUser.email
                   : 'Увійти / Реєстрація'}
               </span>
             </button>
@@ -1323,7 +1323,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <p className="text-sm text-[#718096] dark:text-[#b4bfd0] leading-relaxed">
               {cloudUser
                 ? 'Ваш прогрес прив’язаний до акаунта VerHist та зберігається в базі Supabase. За потреби можна очистити пройдені тести й теми.'
-                : 'Локальний прогрес зберігається на пристрої. Увійдіть за логіном, щоб перенести й захистити свої результати.'}
+                : 'Локальний прогрес зберігається на пристрої. Увійдіть через електронну пошту, щоб перенести й захистити свої результати.'}
             </p>
           </div>
 

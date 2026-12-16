@@ -15,8 +15,16 @@ function cleanEnv(raw: unknown): string {
 const envUrl = cleanEnv(import.meta.env.VITE_SUPABASE_URL);
 const envKey = cleanEnv(import.meta.env.VITE_SUPABASE_ANON_KEY);
 
-const hasValidEnvPair =
-  /^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/i.test(envUrl) && envKey.length >= 20;
+const hasValidEnvUrl = /^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/i.test(envUrl);
+const hasValidEnvKey = envKey.length >= 20;
+const hasValidEnvPair = hasValidEnvUrl && hasValidEnvKey;
+
+export const supabaseEnvConfigIssue: string | null =
+  (envUrl && !hasValidEnvUrl)
+    ? 'Некоректний VITE_SUPABASE_URL у налаштуваннях проєкту.'
+    : (envUrl && !hasValidEnvKey) || (!envUrl && envKey)
+    ? 'У налаштуваннях середовища мають бути вказані одночасно VITE_SUPABASE_URL та VITE_SUPABASE_ANON_KEY.'
+    : null;
 
 const supabaseUrl = hasValidEnvPair ? envUrl.replace(/\/$/, '') : DEFAULT_SUPABASE_URL;
 const supabaseKey = hasValidEnvPair ? envKey : DEFAULT_SUPABASE_PUBLISHABLE_KEY;

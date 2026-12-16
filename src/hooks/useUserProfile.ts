@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { User } from '@supabase/supabase-js';
 import { PROFILE_AVATARS } from '../data/avatars';
+import {
+  loadAndMergeCloudProgress,
+  mapSupabaseAuthError,
+  mapSupabaseDbError,
+  saveCloudProgress,
+  supabase,
+  supabaseEnvConfigIssue,
+} from '../lib/supabase';
 import type {
   AuthUser,
   CareerTestResult,
@@ -149,25 +158,32 @@ function loadInitialState(): UserProfileState {
 export type CloudSyncStatus = 'local' | 'syncing' | 'synced' | 'error';
 
 export interface SignUpParams {
-  username: string;
+  email: string;
   password: string;
   confirmPassword: string;
   displayName?: string;
-  website?: string;
-  formStartedAt?: number;
 }
 
 export interface SignUpOutcome {
   ok: boolean;
   alreadyExists?: boolean;
+  needsEmailConfirmation?: boolean;
 }
 
-async function parseJsonSafe(res: Response): Promise<Record<string, unknown>> {
-  try {
-    return (await res.json()) as Record<string, unknown>;
-  } catch {
-    return {};
-  }
+function toAuthUser(user: User | null | undefined): AuthUser | null {
+  if (!user || !user.id) return null;
+  const metaName =
+    typeof user.user_metadata?.display_name === 'string'
+      ? user.user_metadata.display_name.trim()
+      : typeof user.user_metadata?.full_name === 'string'
+      ? user.user_metadata.full_name.trim()
+      : '';
+  const email = (user.email || '').trim();
+  return {
+    id: user.id,
+    email,
+    displayName: metaName || (email ? email.split('@')[0] : 'Абітурієнт'),
+  };
 }
 
 export function useUserProfile() {
@@ -175,7 +191,7 @@ export function useUserProfile() {
   const [cloudUser, setCloudUser] = useState<AuthUser | null>(null);
   const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>('local');
   const [authMessage, setAuthMessage] = useState<string>(
-    'Увійди за логіном або створи акаунт без пошти, щоб зберігати свій прогрес у базі Supabase.',
+    'Увійди або зареєструйся за електронною поштою, щоб зберігати свій прогрес у хмарі Supabase.',
   );
   const [authIsError, setAuthIsError] = useState(false);
 
@@ -184,6 +200,17 @@ export function useUserProfile() {
   const saveTimerRef = useRef<number | null>(null);
   const profileRef = useRef(profile);
   profileRef.current = profile;
+
+  const remoteMetaRef = useRef<{
+    quizResults: Record<string, unknown>;
+    points: number;
+    streak: number;
+  }>({
+    quizResults: {},
+    points: 0,
+    streak: 0,
+  });
+  const loadedUserIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     try {
@@ -202,94 +229,98 @@ export function useUserProfile() {
     }
   }, [profile.theme]);
 
-  const loadCloudProgress = useCallback(async (user: AuthUser) => {
-    setSyncStatus('syncing');
-    setAuthIsError(false);
-    setAuthMessage('Завантажуємо твій прогрес із бази Supabase...');
-
-    try {
-      const res = await fetch('/api/progress', {
-        method: 'GET',
-        credentials: 'include',
-        headers: { 'X-Requested-With': 'VerHist' },
-      });
-      const data = await parseJsonSafe(res);
-      if (!res.ok) {
-        throw new Error(typeof data.error === 'string' ? data.error : 'Помилка завантаження');
-      }
-
-      const remoteProgress =
-        data.progress && typeof data.progress === 'object'
-          ? (data.progress as Partial<UserProfileState>)
-          : {};
-
-      const sanitized = sanitizeProfileState({
-        ...remoteProgress,
-        name:
-          typeof remoteProgress.name === 'string' && remoteProgress.name.trim()
-            ? remoteProgress.name
-            : user.displayName || user.username,
-      });
-
-      let explicitTheme: string | null = null;
-      try {
-        explicitTheme = window.localStorage.getItem(THEME_EXPLICIT_KEY);
-      } catch {
-        // ignore
-      }
-      if (!explicitTheme) {
-        sanitized.theme = 'dark';
-      } else {
-        sanitized.theme = explicitTheme === 'light' ? 'light' : 'dark';
-      }
-
-      skipNextCloudSaveRef.current = true;
-      setProfile(sanitized);
-      setSyncStatus('synced');
+  const loadCloudProgress = useCallback(
+    async (user: AuthUser, options?: { pushMergedToCloud?: boolean }) => {
+      setSyncStatus('syncing');
       setAuthIsError(false);
-      setAuthMessage('Особистий прогрес синхронізовано з Supabase.');
-    } catch (err) {
-      console.error('loadCloudProgress error:', err);
-      setSyncStatus('error');
-      setAuthIsError(true);
-      setAuthMessage(
-        err instanceof Error
-          ? err.message
-          : 'Не вдалося завантажити прогрес із сервера.',
-      );
-    }
-  }, []);
+      setAuthMessage('Завантажуємо твій прогрес із бази Supabase...');
 
-  const saveProgressToServer = useCallback(async (snapshot: UserProfileState) => {
-    const res = await fetch('/api/progress', {
-      method: 'PUT',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'VerHist',
-      },
-      body: JSON.stringify({ profile: snapshot }),
-    });
-    const data = await parseJsonSafe(res);
-    if (!res.ok) {
-      throw new Error(typeof data.error === 'string' ? data.error : 'Помилка збереження');
-    }
-  }, []);
+      try {
+        const localSnapshot = profileRef.current;
+        const {
+          mergedProfile,
+          remoteQuizResults,
+          remotePoints,
+          remoteStreak,
+        } = await loadAndMergeCloudProgress(user.id, localSnapshot);
+
+        remoteMetaRef.current = {
+          quizResults: remoteQuizResults,
+          points: remotePoints,
+          streak: remoteStreak,
+        };
+
+        const sanitized = sanitizeProfileState({
+          ...mergedProfile,
+          name:
+            mergedProfile.name && mergedProfile.name !== 'Абітурієнт'
+              ? mergedProfile.name
+              : user.displayName || 'Абітурієнт',
+        });
+
+        let explicitTheme: string | null = null;
+        try {
+          explicitTheme = window.localStorage.getItem(THEME_EXPLICIT_KEY);
+        } catch {
+          // ignore
+        }
+        sanitized.theme = explicitTheme === 'light' ? 'light' : 'dark';
+
+        if (options?.pushMergedToCloud) {
+          await saveCloudProgress(
+            user.id,
+            sanitized,
+            remoteQuizResults,
+            remotePoints,
+            remoteStreak,
+          );
+        }
+
+        loadedUserIdRef.current = user.id;
+        skipNextCloudSaveRef.current = true;
+        setProfile(sanitized);
+        setSyncStatus('synced');
+        setAuthIsError(false);
+        setAuthMessage('Особистий прогрес синхронізовано з Supabase.');
+      } catch (err) {
+        console.error('loadCloudProgress error:', err);
+        setSyncStatus('error');
+        setAuthIsError(true);
+        setAuthMessage(
+          mapSupabaseDbError(err as { code?: string; message?: string } | null),
+        );
+      }
+    },
+    [],
+  );
+
+  const saveProgressToServer = useCallback(
+    async (userId: string, snapshot: UserProfileState) => {
+      const meta = remoteMetaRef.current;
+      await saveCloudProgress(
+        userId,
+        snapshot,
+        meta.quizResults,
+        meta.points,
+        meta.streak,
+      );
+    },
+    [],
+  );
 
   useEffect(() => {
     let mounted = true;
-    fetch('/api/auth/me', {
-      method: 'GET',
-      credentials: 'include',
-      headers: { 'X-Requested-With': 'VerHist' },
-    })
-      .then((res) => parseJsonSafe(res))
-      .then((data) => {
+
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
         if (!mounted) return;
-        const rawUser = data.user as AuthUser | null | undefined;
-        if (rawUser && typeof rawUser.id === 'string' && typeof rawUser.username === 'string') {
-          setCloudUser(rawUser);
-          void loadCloudProgress(rawUser);
+        const authUser = toAuthUser(data.session?.user);
+        if (authUser) {
+          setCloudUser(authUser);
+          if (loadedUserIdRef.current !== authUser.id) {
+            void loadCloudProgress(authUser);
+          }
         } else {
           setCloudUser(null);
           setSyncStatus('local');
@@ -302,8 +333,27 @@ export function useUserProfile() {
         }
       });
 
+    const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!mounted) return;
+      const authUser = toAuthUser(session?.user);
+      if (authUser) {
+        setCloudUser(authUser);
+        if (
+          (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION') &&
+          loadedUserIdRef.current !== authUser.id
+        ) {
+          void loadCloudProgress(authUser, { pushMergedToCloud: event === 'SIGNED_IN' });
+        }
+      } else if (event === 'SIGNED_OUT') {
+        loadedUserIdRef.current = null;
+        setCloudUser(null);
+        setSyncStatus('local');
+      }
+    });
+
     return () => {
       mounted = false;
+      authListener.subscription.unsubscribe();
     };
   }, [loadCloudProgress]);
 
@@ -315,6 +365,7 @@ export function useUserProfile() {
     }
 
     const snapshot = profile;
+    const userId = cloudUser.id;
     if (saveTimerRef.current) {
       window.clearTimeout(saveTimerRef.current);
     }
@@ -325,7 +376,7 @@ export function useUserProfile() {
       cloudQueueRef.current = cloudQueueRef.current
         .catch(() => {})
         .then(async () => {
-          await saveProgressToServer(snapshot);
+          await saveProgressToServer(userId, snapshot);
           setSyncStatus('synced');
           setAuthIsError(false);
           setAuthMessage('Особистий прогрес синхронізовано з Supabase.');
@@ -335,9 +386,7 @@ export function useUserProfile() {
           setSyncStatus('error');
           setAuthIsError(true);
           setAuthMessage(
-            err instanceof Error
-              ? err.message
-              : 'Не вдалося зберегти прогрес у базі Supabase.',
+            mapSupabaseDbError(err as { code?: string; message?: string } | null),
           );
         });
     }, 350);
@@ -351,52 +400,53 @@ export function useUserProfile() {
   }, [profile, cloudUser, saveProgressToServer]);
 
   const signIn = useCallback(
-    async (username: string, password: string): Promise<boolean> => {
+    async (email: string, password: string): Promise<boolean> => {
+      if (supabaseEnvConfigIssue) {
+        setAuthIsError(true);
+        setAuthMessage(supabaseEnvConfigIssue);
+        return false;
+      }
+
+      const cleanEmail = email.trim().toLowerCase();
+      if (!cleanEmail || !password) {
+        setAuthIsError(true);
+        setAuthMessage('Вкажи електронну пошту та пароль.');
+        return false;
+      }
+
       setAuthIsError(false);
-      setAuthMessage('Перевіряємо логін і пароль...');
+      setAuthMessage('Перевіряємо пошту та пароль...');
 
       try {
-        const res = await fetch('/api/auth/login', {
-          method: 'POST',
-          credentials: 'include',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'VerHist',
-          },
-          body: JSON.stringify({
-            username: username.trim(),
-            password,
-          }),
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: cleanEmail,
+          password,
         });
-        const data = await parseJsonSafe(res);
-        if (!res.ok) {
+
+        if (error) {
           setAuthIsError(true);
-          setAuthMessage(
-            typeof data.error === 'string'
-              ? data.error
-              : res.status >= 502
-              ? 'Сервер не встиг отримати відповідь від бази Supabase. Перевірте SUPABASE_URL у налаштуваннях.'
-              : 'Невірний логін або пароль.',
-          );
+          setAuthMessage(mapSupabaseAuthError(error));
           return false;
         }
 
-        const user = data.user as AuthUser | undefined;
-        if (!user?.id) {
+        const authUser = toAuthUser(data.user);
+        if (!authUser) {
           setAuthIsError(true);
-          setAuthMessage('Сервер не повернув дані користувача.');
+          setAuthMessage('Не вдалося отримати дані профілю.');
           return false;
         }
 
-        // Isolate incoming user from any prior guest or account state
-        setCloudUser(user);
-        await loadCloudProgress(user);
+        loadedUserIdRef.current = authUser.id;
+        setCloudUser(authUser);
+        await loadCloudProgress(authUser, { pushMergedToCloud: true });
         setAuthIsError(false);
-        setAuthMessage(`Вітаємо, ${user.displayName || user.username}!`);
+        setAuthMessage(`Вітаємо, ${authUser.displayName}!`);
         return true;
-      } catch {
+      } catch (err) {
         setAuthIsError(true);
-        setAuthMessage('Не вдалося з’єднатися із сервером авторизації.');
+        setAuthMessage(
+          mapSupabaseAuthError(err as { message?: string; status?: number } | null),
+        );
         return false;
       }
     },
@@ -405,94 +455,156 @@ export function useUserProfile() {
 
   const signUp = useCallback(
     async (params: SignUpParams): Promise<SignUpOutcome> => {
-      setAuthIsError(false);
-      setAuthMessage('Створюємо твій акаунт...');
+      if (supabaseEnvConfigIssue) {
+        setAuthIsError(true);
+        setAuthMessage(supabaseEnvConfigIssue);
+        return { ok: false };
+      }
 
-      const currentGuest = profileRef.current;
-      const hasGuestActivity =
-        currentGuest.completedLessons.length > 0 ||
-        currentGuest.attempts.length > 0 ||
-        currentGuest.masteredMnemonics.length > 0 ||
-        Boolean(currentGuest.careerResult) ||
-        Boolean(currentGuest.gameStats?.gamesPlayed);
+      const cleanEmail = params.email.trim().toLowerCase();
+      if (!cleanEmail || !params.password) {
+        setAuthIsError(true);
+        setAuthMessage('Вкажи електронну пошту та пароль.');
+        return { ok: false };
+      }
+      if (params.password.length < 6) {
+        setAuthIsError(true);
+        setAuthMessage('Пароль має містити щонайменше 6 символів.');
+        return { ok: false };
+      }
+      if (params.password !== params.confirmPassword) {
+        setAuthIsError(true);
+        setAuthMessage('Паролі не збігаються.');
+        return { ok: false };
+      }
+
+      setAuthIsError(false);
+      setAuthMessage('Створюємо акаунт...');
+
+      const cleanDisplayName = params.displayName?.trim().slice(0, 60) || '';
 
       try {
-        const res = await fetch('/api/auth/register', {
-          method: 'POST',
-          credentials: 'include',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'VerHist',
+        const { data, error } = await supabase.auth.signUp({
+          email: cleanEmail,
+          password: params.password,
+          options: {
+            emailRedirectTo:
+              typeof window !== 'undefined' ? window.location.origin : undefined,
+            data: cleanDisplayName ? { display_name: cleanDisplayName } : undefined,
           },
-          body: JSON.stringify({
-            username: params.username.trim(),
-            password: params.password,
-            confirmPassword: params.confirmPassword,
-            displayName: params.displayName?.trim() || '',
-            website: params.website || '',
-            formStartedAt: params.formStartedAt,
-            initialProfile: hasGuestActivity ? currentGuest : undefined,
-          }),
         });
 
-        const data = await parseJsonSafe(res);
-        if (!res.ok) {
+        if (error) {
+          const msg = mapSupabaseAuthError(error);
           setAuthIsError(true);
-          setAuthMessage(
-            typeof data.error === 'string'
-              ? data.error
-              : res.status >= 502
-              ? 'Сервер не встиг отримати відповідь від бази Supabase. Перевірте SUPABASE_URL у налаштуваннях.'
-              : 'Не вдалося зареєструватися.',
-          );
+          setAuthMessage(msg);
           return {
             ok: false,
-            alreadyExists: res.status === 409,
+            alreadyExists:
+              String(error.message || '').toLowerCase().includes('already') ||
+              error.status === 422,
           };
         }
 
-        const user = data.user as AuthUser | undefined;
-        if (!user?.id) {
+        if (
+          data.user &&
+          Array.isArray(data.user.identities) &&
+          data.user.identities.length === 0
+        ) {
           setAuthIsError(true);
-          setAuthMessage('Сервер не повернув профіль після реєстрації.');
-          return { ok: false };
+          setAuthMessage(
+            'Акаунт із цією поштою вже існує. Спробуй увійти на вкладці «Увійти».',
+          );
+          return { ok: false, alreadyExists: true };
         }
 
-        setCloudUser(user);
-        await loadCloudProgress(user);
+        const authUser = toAuthUser(data.user);
+        if (data.session && authUser) {
+          loadedUserIdRef.current = authUser.id;
+          setCloudUser(authUser);
+          await loadCloudProgress(authUser, { pushMergedToCloud: true });
+          setAuthIsError(false);
+          setAuthMessage('Акаунт успішно створено та підключено до Supabase!');
+          return { ok: true, needsEmailConfirmation: false };
+        }
+
         setAuthIsError(false);
-        setAuthMessage('Акаунт успішно створено та підключено до Supabase!');
-        return { ok: true };
-      } catch {
+        setAuthMessage(
+          'Акаунт створено! Перевір електронну пошту (та папку «Спам») і підтвердь реєстрацію за посиланням у листі.',
+        );
+        return { ok: true, needsEmailConfirmation: true };
+      } catch (err) {
         setAuthIsError(true);
-        setAuthMessage('Не вдалося з’єднатися із сервером реєстрації.');
+        setAuthMessage(
+          mapSupabaseAuthError(err as { message?: string; status?: number } | null),
+        );
         return { ok: false };
       }
     },
     [loadCloudProgress],
   );
 
+  const resetPassword = useCallback(async (email: string): Promise<boolean> => {
+    if (supabaseEnvConfigIssue) {
+      setAuthIsError(true);
+      setAuthMessage(supabaseEnvConfigIssue);
+      return false;
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) {
+      setAuthIsError(true);
+      setAuthMessage('Вкажи електронну пошту, на яку зареєстровано акаунт.');
+      return false;
+    }
+
+    setAuthIsError(false);
+    setAuthMessage('Надсилаємо лист для скидання пароля...');
+
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+      });
+
+      if (error) {
+        setAuthIsError(true);
+        setAuthMessage(mapSupabaseAuthError(error));
+        return false;
+      }
+
+      setAuthIsError(false);
+      setAuthMessage(
+        'Лист для відновлення пароля надіслано! Перевір вхідні та папку «Спам».',
+      );
+      return true;
+    } catch (err) {
+      setAuthIsError(true);
+      setAuthMessage(
+        mapSupabaseAuthError(err as { message?: string; status?: number } | null),
+      );
+      return false;
+    }
+  }, []);
+
   const signOut = useCallback(async () => {
     if (saveTimerRef.current) {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
       if (cloudUser) {
-        await saveProgressToServer(profileRef.current).catch(() => {});
+        await saveProgressToServer(cloudUser.id, profileRef.current).catch(() => {});
       }
     }
     await cloudQueueRef.current.catch(() => {});
 
     try {
-      await fetch('/api/auth/logout', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'X-Requested-With': 'VerHist' },
-      });
+      await supabase.auth.signOut();
     } catch {
       // Proceed to clear local session view regardless of transient network failure
     }
 
     const activeTheme = profileRef.current.theme;
+    loadedUserIdRef.current = null;
+    remoteMetaRef.current = { quizResults: {}, points: 0, streak: 0 };
     skipNextCloudSaveRef.current = true;
     setCloudUser(null);
     setSyncStatus('local');
@@ -516,12 +628,12 @@ export function useUserProfile() {
     if (saveTimerRef.current) {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
-      setSyncStatus('syncing');
-      try {
-        await saveProgressToServer(profileRef.current);
-      } catch {
-        // loadCloudProgress will report status
-      }
+    }
+    setSyncStatus('syncing');
+    try {
+      await saveProgressToServer(cloudUser.id, profileRef.current);
+    } catch {
+      // loadCloudProgress will surface any error
     }
     await loadCloudProgress(cloudUser);
   }, [cloudUser, loadCloudProgress, saveProgressToServer]);
@@ -798,6 +910,7 @@ export function useUserProfile() {
     authIsError,
     signIn,
     signUp,
+    resetPassword,
     signOut,
     syncNow,
     setName,
